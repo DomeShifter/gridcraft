@@ -12,6 +12,7 @@ pub mod file;
 pub mod forecast;
 pub mod format;
 pub mod formulas;
+pub mod imports;
 pub mod insert;
 pub mod inspect;
 pub mod macros;
@@ -166,6 +167,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(format::specs());
         v.extend(sheet::specs());
         v.extend(insert::specs());
+        v.extend(imports::specs());
         v.extend(controls::specs());
         v.extend(equation::specs());
         v.extend(data::specs());

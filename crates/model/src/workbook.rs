@@ -242,6 +242,10 @@ pub struct Workbook {
     /// (`urn:gridcraft:host-data:1`) that Excel and LibreOffice keep but don't show.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_data: Option<String>,
+    /// What IMPORTRANGE formulas show: snapshots of ranges of other workbooks, delivered by the
+    /// host application (see [`crate::imports`]).
+    #[serde(default, skip_serializing_if = "crate::imports::Imports::is_empty")]
+    pub imports: crate::imports::Imports,
     /// VBA project (`xl/vbaProject.bin`) carried through unchanged. GridCraft does not run
     /// macros; the blob is preserved so that saving a macro-enabled workbook never destroys the
     /// macros it arrived with. base64 in JSON. `None` = the workbook has no macros. Shared, so a
@@ -369,6 +373,7 @@ impl Workbook {
             cell_styles: vec![],
             phonetics: vec![],
             host_data: None,
+            imports: crate::imports::Imports::default(),
             vba_project: None,
             csv_delimiter: None,
             macros: crate::macros::Macros::default(),

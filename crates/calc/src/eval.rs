@@ -184,6 +184,12 @@ impl Ctx for FnCtx<'_, '_> {
     fn random(&mut self) -> f64 {
         self.ev.host.random()
     }
+    fn import_range(&mut self, source: &str, range: &str) -> Value {
+        match gridcraft_model::ImportKey::new(source, range) {
+            Some(key) => self.ev.host.workbook().imports.value(&key),
+            None => Value::Error(CellError::Ref),
+        }
+    }
     /// Excel's "formula as criteria": the formula is written for the first record, so its relative
     /// references move down to `record`'s row, and the database's labels name its fields.
     /// Known gap: the shifted references are not dependencies of the calling cell. One that lands

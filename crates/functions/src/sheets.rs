@@ -136,6 +136,22 @@ fn image(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     }
 }
 
+/// IMPORTRANGE(spreadsheet, range): the function fetches nothing. It shows what the workbook holds
+/// for these two texts (`Workbook::imports`); the host application fills that in.
+fn importrange(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
+    let text = |v: Value| match v {
+        Value::Text(t) => Ok(t),
+        Value::Error(e) => Err(e),
+        _ => Err(CellError::Ref),
+    };
+    let source = text(scalar(arg(a, 0)?))?;
+    let range = text(scalar(arg(a, 1)?))?;
+    match c.import_range(&source, &range) {
+        Value::Error(e) => Err(e),
+        v => Ok(v),
+    }
+}
+
 fn parser_identity(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     google::parser_identity(&scalar(arg(a, 0)?))
 }
@@ -248,6 +264,16 @@ pub(crate) fn specs() -> Vec<FnSpec> {
             "IMAGE(url, [mode], [height], [width])",
             "Shows the picture at a web address inside the cell; mode 1 fits it (default), 2 stretches it, 3 keeps its own size, 4 uses height and width in pixels (Google Sheets).",
             image
+        ),
+        f!(
+            "IMPORTRANGE",
+            2,
+            2,
+            Lookup,
+            A,
+            "IMPORTRANGE(spreadsheet, range)",
+            "Shows a range of another spreadsheet: its link or id as text, then the range as text such as \"Sheet1!A1:C10\". Shows #REF! until the range has been fetched (Google Sheets).",
+            importrange
         ),
         f!("TO_DATE", 1, 1, Text, S, "TO_DATE(value)", "A number as a date; other values unchanged (Google Sheets).", parser_identity),
         f!("TO_DOLLARS", 1, 1, Text, S, "TO_DOLLARS(value)", "A number as a dollar value; other values unchanged (Google Sheets).", parser_identity),

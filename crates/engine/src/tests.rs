@@ -6366,6 +6366,7 @@ fn a_script_cannot_switch_windows() {
 
 mod controls;
 mod equation;
+mod imports;
 mod macros;
 mod objects;
 mod python_cells;

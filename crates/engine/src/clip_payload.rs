@@ -114,6 +114,7 @@ pub(crate) fn extract(html: &str, text: &str) -> Option<Clipboard> {
     wb.macros = Default::default();
     wb.macros_read.clear();
     wb.host_data = None;
+    wb.imports = Default::default();
     wb.styles.rebuild_index();
     for sh in &mut wb.sheets {
         Arc::make_mut(sh).cells.rebuild();
