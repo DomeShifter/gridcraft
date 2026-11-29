@@ -132,7 +132,9 @@ fn snapshot(values: &Json) -> std::result::Result<Array, String> {
         return Err("values holds no cells".into());
     }
     let cells = rows.len().checked_mul(cols).filter(|n| *n <= IMPORT_MAX_CELLS);
-    let Some(cells) = cells else { return Err(format!("an import holds at most {IMPORT_MAX_CELLS} cells; this one is {} rows by {cols} columns", rows.len())) };
+    let Some(cells) = cells else {
+        return Err(format!("an import holds at most {IMPORT_MAX_CELLS} cells; this one is {} rows by {cols} columns", rows.len()));
+    };
     let mut data = Vec::with_capacity(cells);
     for r in rows {
         let r = r.as_array().map(Vec::as_slice).unwrap_or_default();

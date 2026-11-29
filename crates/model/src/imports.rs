@@ -62,7 +62,8 @@ fn range_text_ok(text: &str) -> bool {
     }
     let Some((a, b)) = cells.trim().split_once(':') else { return false };
     let b = b.strip_prefix('$').unwrap_or(b);
-    let open_end = !b.is_empty() && ((b.len() <= 3 && b.bytes().all(|c| c.is_ascii_alphabetic())) || (b.len() <= 7 && b.bytes().all(|c| c.is_ascii_digit())));
+    let open_end =
+        !b.is_empty() && ((b.len() <= 3 && b.bytes().all(|c| c.is_ascii_alphabetic())) || (b.len() <= 7 && b.bytes().all(|c| c.is_ascii_digit())));
     CellRef::parse(a).is_some() && open_end
 }
 
@@ -84,7 +85,8 @@ pub enum ImportError {
 }
 
 impl ImportError {
-    pub const ALL: [ImportError; 5] = [ImportError::NeedsAccess, ImportError::NotFound, ImportError::BadRange, ImportError::TooLarge, ImportError::Circular];
+    pub const ALL: [ImportError; 5] =
+        [ImportError::NeedsAccess, ImportError::NotFound, ImportError::BadRange, ImportError::TooLarge, ImportError::Circular];
 
     /// The name commands use.
     pub fn name(self) -> &'static str {
