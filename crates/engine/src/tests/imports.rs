@@ -97,6 +97,18 @@ fn one_cell_imports_and_arguments_from_cells_work() {
 }
 
 #[test]
+fn a_named_range_is_asked_for_like_a_range() {
+    let mut s = s();
+    set(&mut s, "A1", &format!("=IMPORTRANGE(\"{FILE}\", \"cityPop\")"));
+    assert_eq!(v(&s, "A1"), ref_err(), "waiting until the host delivers");
+    let l = list(&mut s, json!({"waiting": true}));
+    assert_eq!(l["imports"], json!([{"source": FILE, "range": "cityPop", "state": "waiting", "cells": ["Sheet1!A1"]}]));
+    let r = deliver(&mut s, "cityPop", json!([[10], [20]]));
+    assert_eq!(r["changed"], json!(true));
+    assert_eq!(v(&s, "A2"), Value::number(20.0));
+}
+
+#[test]
 fn a_bad_range_or_source_is_an_error_and_asks_for_nothing() {
     let mut s = s();
     let bad = [
@@ -116,7 +128,7 @@ fn a_bad_range_or_source_is_an_error_and_asks_for_nothing() {
     assert_eq!(v(&s, "C2"), Value::Error(CellError::NA), "an error in an argument stays that error");
     assert_eq!(list(&mut s, json!({})), json!({"imports": [], "unused": []}));
     for p in [
-        json!({"source": FILE, "range": "nope", "values": [[1]]}),
+        json!({"source": FILE, "range": "no pe", "values": [[1]]}),
         json!({"source": "", "range": "A1", "values": [[1]]}),
         json!({"range": "A1", "values": [[1]]}),
         json!({"source": FILE, "range": "A1"}),

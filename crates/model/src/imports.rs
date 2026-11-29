@@ -31,8 +31,8 @@ pub struct ImportKey {
 
 impl ImportKey {
     /// The key for IMPORTRANGE's two arguments, or `None` when they can never name an import: an
-    /// empty or over-long source, or a range that is not `A1`, `A1:B2`, `A:C`, `2:5` or `A2:C`,
-    /// with or without a sheet name before a `!`.
+    /// empty or over-long source, or a range that is neither `A1`, `A1:B2`, `A:C`, `2:5` or `A2:C`
+    /// (with or without a sheet name before a `!`) nor the name of a named range (`cityPop`).
     pub fn new(source: &str, range: &str) -> Option<ImportKey> {
         let (source, range) = (source.trim(), range.trim());
         if source.is_empty() || source.len() > IMPORT_MAX_KEY_TEXT || range.len() > IMPORT_MAX_KEY_TEXT || !range_text_ok(range) {
@@ -46,6 +46,9 @@ impl ImportKey {
 /// not) and `!`, then a cell, a block, whole columns or rows, or a block open at the bottom or
 /// the right (`A2:C`, `A2:5`), as Google Sheets accepts.
 fn range_text_ok(text: &str) -> bool {
+    if defined_name_ok(text) {
+        return true;
+    }
     let cells = match text.rsplit_once('!') {
         Some((sheet, cells)) => {
             let name = sheet.trim();
@@ -65,6 +68,18 @@ fn range_text_ok(text: &str) -> bool {
     let open_end =
         !b.is_empty() && ((b.len() <= 3 && b.bytes().all(|c| c.is_ascii_alphabetic())) || (b.len() <= 7 && b.bytes().all(|c| c.is_ascii_digit())));
     CellRef::parse(a).is_some() && open_end
+}
+
+/// Whether `text` has the shape of a named range (StarSheets card 72): a letter or `_` first, then
+/// letters, digits, `_` or `.`, and not a cell or range (`A1` and `AB12` stay ranges). Whether
+/// the source really has that name is for the host to find out.
+fn defined_name_ok(text: &str) -> bool {
+    let mut chars = text.chars();
+    let Some(first) = chars.next() else { return false };
+    (first.is_alphabetic() || first == '_')
+        && chars.all(|c| c.is_alphanumeric() || c == '_' || c == '.')
+        && RangeRef::parse(text).is_none()
+        && CellRef::parse(text).is_none()
 }
 
 /// Why the host could not deliver an import. The formula shows `#REF!` for each; the application
@@ -193,7 +208,10 @@ mod tests {
         for ok in ["A1", "A1:B2", "$A$1:$B$2", "A:C", "2:5", "A2:C", "A2:9", "Sheet1!A1", "'My Sheet'!A:C", "Data!A2:C"] {
             assert!(ImportKey::new("f", ok).is_some(), "{ok}");
         }
-        for bad in ["", "Sheet1", "Sheet1!", "!A1", "''!A1", "A1:", "A1:B2:C3", "hello world", "Sheet1!nothing", "A1:?"] {
+        for name in ["cityPop", "Sheet1", "_total", "sales.2026", "Ümsatz"] {
+            assert!(ImportKey::new("f", name).is_some(), "a named range: {name}");
+        }
+        for bad in ["", "1abc", ".x", "city pop", "Sheet1!", "!A1", "''!A1", "A1:", "A1:B2:C3", "hello world", "Sheet1!nothing", "A1:?"] {
             assert!(ImportKey::new("f", bad).is_none(), "{bad}");
         }
         assert!(ImportKey::new(" ", "A1").is_none());
