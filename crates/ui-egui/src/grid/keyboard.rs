@@ -61,13 +61,32 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
             egui::Event::MiddleClickPaste { .. } => {}
             egui::Event::Text(_) if shortcut_pressed || shortcut_ran => {}
             egui::Event::Text(text) if text.chars().all(|c| !c.is_control()) && !text.is_empty() => {
+                // Keys typed faster than frames arrive together: the letters after the first one
+                // go straight into the new editor's text (the editor is not focused until next
+                // pass, so it can't read them itself), up to the first key that does something
+                // else (Enter, Tab, Backspace, a shortcut...). That key and everything after it
+                // is carried to the next pass, where the open editor handles it. Dropping them
+                // lost letters whenever keys came faster than frames (card 132).
+                let mut text = text;
+                let mut rest: Vec<egui::Event> = Vec::new();
+                for ev in events.by_ref() {
+                    if !rest.is_empty() {
+                        if is_typing(&ev) {
+                            rest.push(ev);
+                        }
+                        continue;
+                    }
+                    match ev {
+                        egui::Event::Text(t) if t.chars().all(|c| !c.is_control()) => text.push_str(&t),
+                        egui::Event::Key { pressed: false, .. } => {}
+                        egui::Event::Key { key, modifiers: m, .. } if !m.ctrl && !m.command && !m.alt && !is_action_key(key) => {}
+                        ev if is_typing(&ev) => rest.push(ev),
+                        _ => {}
+                    }
+                }
                 app.begin_edit(Some(text), false);
                 if let Some(ed) = app.editor.as_mut() {
                     ed.caret = ed.text.chars().count();
-                    // The rest of this frame's typing (more letters, the Enter or Tab that commits)
-                    // belongs to the editor that just opened: it reads them next pass. Dropping
-                    // them lost letters whenever keys came faster than frames (card 132).
-                    let rest: Vec<_> = events.filter(is_typing).collect();
                     if !rest.is_empty() {
                         app.typed_ahead = (ctx.cumulative_pass_nr(), rest);
                         ctx.request_repaint();
@@ -195,6 +214,15 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
 
 /// This frame's input events, without those the focused form control took.
 /// A keyboard event, which the editor that a typed key opened should get rather than the grid.
+/// A key whose press does something in a text editor beyond typing its character.
+fn is_action_key(key: egui::Key) -> bool {
+    use egui::Key::*;
+    matches!(
+        key,
+        Enter | Tab | Escape | Backspace | Delete | Insert | Home | End | PageUp | PageDown | ArrowLeft | ArrowRight | ArrowUp | ArrowDown
+    ) || key.name().starts_with('F') && key.name().len() > 1 && key.name()[1..].chars().all(|c| c.is_ascii_digit())
+}
+
 fn is_typing(ev: &egui::Event) -> bool {
     matches!(ev, egui::Event::Text(_) | egui::Event::Key { .. } | egui::Event::Paste(_) | egui::Event::Ime(_))
 }

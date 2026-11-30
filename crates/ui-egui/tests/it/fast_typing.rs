@@ -63,3 +63,36 @@ fn a_burst_with_tab_keeps_every_letter_and_moves_right() {
     burst(&mut h, "xyz", Key::Enter);
     assert_eq!(value(&h, "C2"), Value::text("xyz"));
 }
+
+#[test]
+fn abc_enter_in_one_frame_commits_abc() {
+    let mut h = harness();
+    burst(&mut h, "abc", Key::Enter);
+    assert!(h.state().editor.is_none());
+    assert_eq!(value(&h, "B2"), Value::text("abc"));
+    assert_eq!(active(&h), "B3");
+}
+
+#[test]
+fn typing_across_two_cells_in_one_frame_fills_both() {
+    let mut h = harness();
+    // "ab", Tab, "cd", Enter all in one pass: the text after the Tab belongs to the next cell.
+    for c in "ab".chars() {
+        h.input_mut().events.push(Event::Text(c.to_string()));
+    }
+    h.input_mut().events.extend(press(Key::Tab));
+    for c in "cd".chars() {
+        h.input_mut().events.push(Event::Text(c.to_string()));
+    }
+    h.input_mut().events.extend(press(Key::Enter));
+    h.run_steps(4);
+    assert_eq!(value(&h, "B2"), Value::text("ab"));
+    assert_eq!(value(&h, "C2"), Value::text("cd"));
+}
+
+#[test]
+fn a_typed_formula_evaluates_through_the_engine() {
+    let mut h = harness();
+    burst(&mut h, "=6*7", Key::Enter);
+    assert_eq!(value(&h, "B2"), Value::Number(42.0));
+}
