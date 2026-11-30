@@ -43,7 +43,8 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
     // Alt shortcuts type their character too on Windows and Linux (Alt+= sends Text("=")): once
     // a shortcut ran, that text must not start an edit over what it just did.
     let mut shortcut_ran = false;
-    for ev in events {
+    let mut events = events.into_iter();
+    while let Some(ev) = events.next() {
         match ev {
             egui::Event::Copy => {
                 app.copy_to_clipboard(ctx, "edit.copy");
@@ -63,6 +64,14 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
                 app.begin_edit(Some(text), false);
                 if let Some(ed) = app.editor.as_mut() {
                     ed.caret = ed.text.chars().count();
+                    // The rest of this frame's typing (more letters, the Enter or Tab that commits)
+                    // belongs to the editor that just opened: it reads them next pass. Dropping
+                    // them lost letters whenever keys came faster than frames (card 132).
+                    let rest: Vec<_> = events.filter(is_typing).collect();
+                    if !rest.is_empty() {
+                        app.typed_ahead = (ctx.cumulative_pass_nr(), rest);
+                        ctx.request_repaint();
+                    }
                 }
                 return;
             }
@@ -185,6 +194,11 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
 }
 
 /// This frame's input events, without those the focused form control took.
+/// A keyboard event, which the editor that a typed key opened should get rather than the grid.
+fn is_typing(ev: &egui::Event) -> bool {
+    matches!(ev, egui::Event::Text(_) | egui::Event::Key { .. } | egui::Event::Paste(_) | egui::Event::Ime(_))
+}
+
 fn grid_events(app: &mut SheetApp, ctx: &egui::Context, sh: &Sheet) -> Vec<egui::Event> {
     let events = ctx.input(|i| i.events.clone());
     events.into_iter().filter(|ev| !form_control_event(app, sh, ev)).collect()

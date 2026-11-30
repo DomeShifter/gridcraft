@@ -44,6 +44,7 @@ impl SheetApp {
             services,
             printing: Default::default(),
             print_feedback_seen: None,
+            typed_ahead: Default::default(),
             synthetic: Default::default(),
             synthetic_pending: false,
             synthetic_injected_at_pass: None,
@@ -201,6 +202,14 @@ impl SheetApp {
             return;
         }
         let t0 = now_ms();
+        // Typing that arrived with the key that opened the cell editor goes to the editor first.
+        if !self.typed_ahead.1.is_empty() && ctx.cumulative_pass_nr() > self.typed_ahead.0 {
+            let mut events = std::mem::take(&mut self.typed_ahead.1);
+            ctx.input_mut(|i| {
+                events.append(&mut i.events);
+                i.events = events;
+            });
+        }
         // A script may have switched windows since the last frame.
         self.follow_active_window();
         // This window's key tip request that waited for this frame (its tab or ribbon was just
