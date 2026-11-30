@@ -61,13 +61,14 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
             egui::Event::MiddleClickPaste { .. } => {}
             egui::Event::Text(_) if shortcut_pressed || shortcut_ran => {}
             egui::Event::Text(text) if text.chars().all(|c| !c.is_control()) && !text.is_empty() => {
-                // Keys typed faster than frames arrive together: the letters after the first one
-                // go straight into the new editor's text (the editor is not focused until next
-                // pass, so it can't read them itself), up to the first key that does something
-                // else (Enter, Tab, Backspace, a shortcut...). That key and everything after it
-                // is carried to the next pass, where the open editor handles it. Dropping them
-                // lost letters whenever keys came faster than frames (card 132).
+                // Keys typed faster than frames arrive together (card 132: up to 9 letters per
+                // cell were lost). The letters after the first go straight into the new edit's
+                // text (the editor can't read them itself until it is drawn next pass); a plain
+                // Enter or Tab commits it here and the loop goes on with the next cell, Backspace
+                // and Escape act on the text. Any other key, and everything after it, is carried
+                // to the next pass, where the open editor handles it.
                 let mut text = text;
+                let mut commit = None;
                 let mut rest: Vec<egui::Event> = Vec::new();
                 for ev in events.by_ref() {
                     if !rest.is_empty() {
@@ -79,18 +80,50 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
                     match ev {
                         egui::Event::Text(t) if t.chars().all(|c| !c.is_control()) => text.push_str(&t),
                         egui::Event::Key { pressed: false, .. } => {}
+                        egui::Event::Key { key: egui::Key::Enter | egui::Key::Tab, modifiers: m, .. }
+                            if !m.ctrl && !m.command && !m.alt =>
+                        {
+                            commit = Some(ev);
+                            break;
+                        }
+                        egui::Event::Key { key: egui::Key::Backspace, modifiers: m, .. } if m.is_none() => {
+                            text.pop();
+                        }
+                        egui::Event::Key { key: egui::Key::Escape, modifiers: m, .. } if m.is_none() => text.clear(),
                         egui::Event::Key { key, modifiers: m, .. } if !m.ctrl && !m.command && !m.alt && !is_action_key(key) => {}
                         ev if is_typing(&ev) => rest.push(ev),
                         _ => {}
                     }
                 }
+                if text.is_empty() && commit.is_none() && rest.is_empty() {
+                    // Typed and then Escaped (or backspaced away) within one frame: no edit.
+                    continue;
+                }
                 app.begin_edit(Some(text), false);
-                if let Some(ed) = app.editor.as_mut() {
-                    ed.caret = ed.text.chars().count();
-                    if !rest.is_empty() {
-                        app.typed_ahead = (ctx.cumulative_pass_nr(), rest);
-                        ctx.request_repaint();
+                let Some(ed) = app.editor.as_mut() else { return };
+                ed.caret = ed.text.chars().count();
+                if let Some(egui::Event::Key { key, modifiers: m, .. }) = commit.clone() {
+                    let tab = key == egui::Key::Tab;
+                    // `=PY` then Tab starts Python mode in the editor: let it see the Tab.
+                    if !(tab && !m.shift && ed.is_py_trigger()) {
+                        let step = if m.shift { -1 } else { 1 };
+                        let (dr, dc) = if tab { (0, step) } else { (step, 0) };
+                        if app.commit_edit(dr, dc, false, false) && app.editor.is_none() {
+                            app.grid.ensure_visible = true;
+                            continue;
+                        }
+                        // Refused (validation, a bad formula): the draft stays open with the
+                        // reason; what follows is the editor's.
+                        commit = None;
                     }
+                }
+                if let Some(c) = commit {
+                    rest.insert(0, c);
+                }
+                rest.extend(events.filter(is_typing));
+                if !rest.is_empty() {
+                    app.typed_ahead = (ctx.cumulative_pass_nr(), rest);
+                    ctx.request_repaint();
                 }
                 return;
             }
