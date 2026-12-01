@@ -869,6 +869,13 @@ fn read_ext(cx: &mut Ctx<'_>, e: &El, sheet: &mut Sheet) {
                         }
                     }
                 }
+                // StarSheets' grid size (sheet_write/parts.rs `grid_size_ext`), known by the
+                // extension's uri. Brought into range here; grown to hold everything the file has
+                // once the whole workbook is read (read.rs).
+                "gridSize" if ext.attr("uri") == Some(crate::sheet_write::GRID_SIZE_EXT_URI) => {
+                    sheet.grid_rows = c.attr_u32("rows").map(|n| n.clamp(1, MAX_ROWS));
+                    sheet.grid_cols = c.attr_u32("cols").map(|n| n.clamp(1, MAX_COLS));
+                }
                 // GridCraft's filter views (sheet_write/parts.rs `filter_views_ext`).
                 "filterViews" => {
                     for v in c.kids("filterView") {

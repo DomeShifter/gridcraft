@@ -8,6 +8,7 @@ mod b64;
 pub mod cell;
 mod cellmap;
 pub mod features;
+pub mod imports;
 pub mod macros;
 pub mod password;
 pub mod preserved;
@@ -19,6 +20,7 @@ pub mod workbook;
 
 pub use cell::{Cell, CellPicture, Formula};
 pub use features::*;
+pub use imports::{IMPORT_MAX_CELLS, IMPORT_MAX_COUNT, Import, ImportError, ImportKey, ImportState, Imports};
 pub use macros::*;
 pub use password::PasswordHash;
 pub use preserved::{Preserved, PreservedPart, PreservedRel, PreservedSheet, PreservedXml};

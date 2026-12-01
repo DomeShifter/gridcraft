@@ -210,6 +210,7 @@ fn undo(s: &mut Session, p: &Json) -> Result<Json> {
     }
     super::extra::keep_watch_list(&now, &mut d.wb);
     d.calc.rebuild(&d.wb);
+    super::imports::keep_imports(&now, d);
     d.revision += 1;
     Ok(json!({"undone": label}))
 }
@@ -231,6 +232,7 @@ fn redo(s: &mut Session, p: &Json) -> Result<Json> {
     }
     super::extra::keep_watch_list(&now, &mut d.wb);
     d.calc.rebuild(&d.wb);
+    super::imports::keep_imports(&now, d);
     d.revision += 1;
     Ok(json!({"redone": label}))
 }

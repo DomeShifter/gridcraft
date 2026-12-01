@@ -124,6 +124,11 @@ pub trait Ctx {
     fn exhausted(&self) -> bool {
         false
     }
+    /// For IMPORTRANGE: what the workbook holds for that source file and range (the snapshot its
+    /// host application delivered). `#REF!` while there is none, and where nothing imports.
+    fn import_range(&mut self, _source: &str, _range: &str) -> Value {
+        Value::Error(CellError::Ref)
+    }
     /// For GROUPBY/PIVOTBY: whether their function argument is a LAMBDA (its value is then not used).
     fn has_lambda(&self) -> bool {
         false

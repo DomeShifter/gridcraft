@@ -12,6 +12,7 @@ pub mod file;
 pub mod forecast;
 pub mod format;
 pub mod formulas;
+pub mod imports;
 pub mod insert;
 pub mod inspect;
 pub mod macros;
@@ -166,6 +167,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(format::specs());
         v.extend(sheet::specs());
         v.extend(insert::specs());
+        v.extend(imports::specs());
         v.extend(controls::specs());
         v.extend(equation::specs());
         v.extend(data::specs());
@@ -394,6 +396,53 @@ fn wall_clock() -> std::time::Duration {
     std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap_or_default()
 }
 
+/// A sized grid (`Sheet::grid_rows`, StarSheets) grows to hold cells written past its end, as
+/// Google Sheets' grid does when a paste or fill runs over it. A structural edit (cells shifted
+/// down or right) is checked against the whole used range.
+fn grow_sized_grids(wb: &mut Workbook, changed: &[Key], structural: bool) {
+    let mut far: std::collections::BTreeMap<usize, RangeRef> = std::collections::BTreeMap::new();
+    for (si, c) in changed {
+        let Some(sh) = wb.sheet(*si) else { continue };
+        if (sh.grid_rows.is_some() || sh.grid_cols.is_some()) && (c.row >= sh.row_count() || c.col >= sh.col_count()) {
+            let e = far.entry(*si).or_insert_with(|| RangeRef::new(*c, *c));
+            *e = e.union(&RangeRef::new(*c, *c));
+        }
+    }
+    if structural {
+        for (si, sh) in wb.sheets.iter().enumerate() {
+            if (sh.grid_rows.is_some() || sh.grid_cols.is_some())
+                && let Some(u) = sh.cells.used_range()
+                && (u.end.row >= sh.row_count() || u.end.col >= sh.col_count())
+            {
+                far.insert(si, far.get(&si).map_or(u, |r| r.union(&u)));
+            }
+        }
+    }
+    for (si, r) in far {
+        if let Some(sh) = wb.sheet_mut(si) {
+            sh.grow_grid_to(r);
+        }
+    }
+}
+
+/// A sized grid grows to hold what a formula spills past its end (`=SEQUENCE(2000)` on a
+/// 1000-row sheet), so the result is never hidden; Google Sheets shows #REF! there instead, but
+/// growing keeps one rule for everything a sheet holds (`Sheet::fit_grid_to_content`).
+fn grow_for_spills(wb: &mut Workbook) {
+    for i in 0..wb.sheets.len() {
+        let Some(sh) = wb.sheet(i) else { continue };
+        if sh.grid_rows.is_none() && sh.grid_cols.is_none() {
+            continue;
+        }
+        let far = sh.spill_ranges.values().fold(None::<RangeRef>, |acc, r| Some(acc.map_or(*r, |a| a.union(r))));
+        if let Some(r) = far.filter(|r| r.end.row >= sh.row_count() || r.end.col >= sh.col_count())
+            && let Some(sh) = wb.sheet_mut(i)
+        {
+            sh.grow_grid_to(r);
+        }
+    }
+}
+
 pub(crate) fn commit<R>(d: &mut DocState, f: impl FnOnce(&mut Ctx) -> Result<R>) -> Result<R> {
     // `GRIDCRAFT_PROFILE` timing, never on wasm where the clock traps. `elapsed` on the epoch
     // reads the wall clock without the (disallowed) `now`.
@@ -415,6 +464,7 @@ pub(crate) fn commit<R>(d: &mut DocState, f: impl FnOnce(&mut Ctx) -> Result<R>)
     // Equations whose source changed (or that arrived without a layout, as from a paste) are
     // laid out here, so painting only ever reads the cache.
     wb.refresh_equations();
+    grow_sized_grids(&mut wb, &changed, structural);
     if !protection_checked {
         check_protection(&d.wb, &wb, &d.unlocked_ranges)?;
     }
@@ -446,6 +496,7 @@ pub(crate) fn commit<R>(d: &mut DocState, f: impl FnOnce(&mut Ctx) -> Result<R>)
         d.calc.cells_changed(&mut wb, &changed);
     }
     controls::sync_linked_values(&mut wb);
+    grow_for_spills(&mut wb);
     if let Some(t0) = t0 {
         eprintln!("commit: + recalc {:?}", since(t0));
     }

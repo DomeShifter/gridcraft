@@ -328,6 +328,10 @@ pub struct SheetApp {
     pub services: Services,
     pub printing: printing::State,
     print_feedback_seen: Option<printing::Feedback>,
+    /// Keys typed in the same frame after the one that opened the cell editor from the grid,
+    /// with the pass they came in: the next pass puts them ahead of its own input, so the editor
+    /// gets them instead of the grid dropping them (fast typing lost letters, StarSheets card 132).
+    pub(crate) typed_ahead: (u64, Vec<egui::Event>),
     /// Synthetic input from agents, one batch per step (drags need several steps).
     pub synthetic: std::collections::VecDeque<Vec<egui::Event>>,
     /// The front synthetic batch was injected into `RawInput` but no `ui` pass has applied it
