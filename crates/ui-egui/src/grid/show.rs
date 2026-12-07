@@ -534,6 +534,7 @@ fn add_rows_bar(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, sh: &Sheet) {
         let field = ui.add(egui::TextEdit::singleline(&mut text).id(id.with("field")).desired_width(64.0));
         ui.label(lang.tr("more rows at the bottom"));
         add |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        add_rows_probe(ui, rect, &t);
     });
     text.retain(|c| c.is_ascii_digit());
     text.truncate(7);
@@ -544,6 +545,43 @@ fn add_rows_bar(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, sh: &Sheet) {
         app.run_or_alert("sheet.addRows", json!({ "count": count }));
     }
     ui.data_mut(|d| d.insert_temp(id, text));
+}
+
+/// Test-only readout (a host sets the `gridcraft.probe` temp under `?test`): the look the Add rows
+/// line was given and the colours actually painted inside it, as text for the host's test hook.
+fn add_rows_probe(ui: &egui::Ui, rect: Rect, t: &Tokens) {
+    let probe_id = egui::Id::new("gridcraft.probe");
+    if !ui.ctx().data(|d| d.get_temp::<bool>(probe_id)).unwrap_or(false) {
+        return;
+    }
+    let v = ui.visuals();
+    let mut out = format!(
+        "theme={:?} dark_mode={} tok.text={:?} tok.input_bg={:?} extreme_bg={:?} text_edit_bg={:?} inactive_text={:?} override={:?} layer={:?}",
+        ui.ctx().theme(),
+        v.dark_mode,
+        t.text,
+        t.input_bg,
+        v.extreme_bg_color,
+        v.text_edit_bg_color(),
+        v.widgets.inactive.text_color(),
+        v.override_text_color,
+        ui.layer_id(),
+    );
+    ui.ctx().graphics(|g| {
+        if let Some(list) = g.get(ui.layer_id()) {
+            for c in list.all_entries() {
+                match &c.shape {
+                    egui::Shape::Text(ts) if rect.intersects(ts.visual_bounding_rect()) => {
+                        let col = ts.galley.job.sections.first().map(|s| s.format.color);
+                        out += &format!(" | text {:?} col={:?} fb={:?} ov={:?}", ts.galley.text(), col, ts.fallback_color, ts.override_text_color);
+                    }
+                    egui::Shape::Rect(r) if rect.intersects(r.rect) && r.fill.a() > 0 => out += &format!(" | rect {:?} fill={:?}", r.rect, r.fill),
+                    _ => {}
+                }
+            }
+        }
+    });
+    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("gridcraft.add_rows_probe"), out));
 }
 
 /// The worksheet is painted virtually, so it needs its own scrollbar rather than a
