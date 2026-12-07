@@ -6988,8 +6988,8 @@ fn chart_value_axis_bounds_are_set_cleared_and_checked() {
 #[test]
 fn a_broken_formula_is_kept_as_typed_and_shows_error() {
     let mut s = s();
-    // Missing closing bracket with the wrong argument count, an unclosed string, a stray bracket.
-    for (cell, typed) in [("A1", "=IF(B1"), ("A3", "=SUM(\"x)"), ("A4", "=1+2)"), ("A5", "=IF(B1)")] {
+    // Missing closing bracket, an unclosed string, a stray bracket, a wrong number of arguments.
+    for (cell, typed) in [("A1", "=IF(B1"), ("A3", "=SUM(\"x)"), ("A4", "=1+2)"), ("A5", "=NOT()")] {
         s.execute("cell.set", json!({"cell": cell, "input": typed, "keepBroken": true})).unwrap();
         assert_eq!(v(&s, cell), Value::Error(gridcraft_core::CellError::Parse), "{typed}");
         let d = s.doc().unwrap();
