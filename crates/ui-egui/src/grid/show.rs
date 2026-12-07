@@ -513,6 +513,8 @@ fn add_rows_bar(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, sh: &Sheet) {
     let mut text: String = ui.data(|d| d.get_temp(id)).unwrap_or_else(|| "1000".to_string());
     let mut add = false;
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+        // The sheet stays white in both looks, so widgets on it use the light look's colours.
+        ui.style_mut().visuals = ui.ctx().style_of(egui::Theme::Light).visuals.clone();
         add = ui.button(lang.tr("Add")).clicked();
         let field = ui.add(egui::TextEdit::singleline(&mut text).id(id.with("field")).desired_width(64.0));
         ui.label(lang.tr("more rows at the bottom"));
