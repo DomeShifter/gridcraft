@@ -282,7 +282,7 @@ fn errors_and_cycles() {
         assert_eq!(t.get("C3"), Value::Error(CellError::Name), "{f}");
     }
     t.set("C2", "=1+");
-    assert_eq!(t.get("C2"), Value::Error(CellError::Name));
+    assert_eq!(t.get("C2"), Value::Error(CellError::Parse));
 }
 
 impl T {
