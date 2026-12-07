@@ -95,6 +95,12 @@ pub(crate) fn input_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gri
 /// callers of `input_to_cell` still refuse it.
 pub(crate) fn typed_input_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gridcraft_model::Workbook) -> Result<Option<Cell>> {
     match input_to_cell(input, sheet, at, wb) {
+        // Only text starting with `=` is kept as a broken formula. A leading `+`/`-` that is
+        // neither a formula nor a number ("-don't do it") stays the plain text it was typed as.
+        Err(_) if input.starts_with('+') || input.starts_with('-') => {
+            let style = wb.sheet(sheet).map(|sh| sh.style_id(at)).unwrap_or_default();
+            Ok(Some(Cell { value: Value::text(input), formula: None, style, py: None }))
+        }
         Err(_) if is_formula_input(input) && !gridcraft_model::python::is_py_formula(input) => {
             let style = wb.sheet(sheet).map(|sh| sh.style_id(at)).unwrap_or_default();
             let mut cell = Cell::formula(Formula::new(input.strip_prefix('=').unwrap_or(input)));
