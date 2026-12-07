@@ -550,7 +550,7 @@ fn add_rows_bar(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, sh: &Sheet) {
 /// Test-only readout (a host sets the `gridcraft.probe` temp under `?test`): the look the Add rows
 /// line was given and the colours actually painted inside it, as text for the host's test hook.
 fn add_rows_probe(ui: &egui::Ui, rect: Rect, t: &Tokens) {
-    let probe_id = egui::Id::new("gridcraft.probe");
+    let probe_id = egui::Id::unique("gridcraft.probe");
     if !ui.ctx().data(|d| d.get_temp::<bool>(probe_id)).unwrap_or(false) {
         return;
     }
@@ -581,7 +581,7 @@ fn add_rows_probe(ui: &egui::Ui, rect: Rect, t: &Tokens) {
             }
         }
     });
-    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("gridcraft.add_rows_probe"), out));
+    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("gridcraft.add_rows_probe"), out));
 }
 
 /// The worksheet is painted virtually, so it needs its own scrollbar rather than a
