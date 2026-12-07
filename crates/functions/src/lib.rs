@@ -269,10 +269,10 @@ pub fn all() -> &'static [FnSpec] {
     &registry().0
 }
 
-/// Calls a function with array lifting applied. Wrong arity gives `#VALUE!`.
+/// Calls a function with array lifting applied. Wrong arity gives `#ERROR!` (Sheets' wording).
 pub fn call(spec: &FnSpec, args: &[Arg], ctx: &mut dyn Ctx) -> Value {
     if !spec.accepts(args.len()) {
-        return Value::Error(CellError::Value);
+        return Value::Error(CellError::Parse);
     }
     lift::call_lifted(spec, args, ctx)
 }
