@@ -327,11 +327,11 @@ impl Calc {
                         }
                         cleared.push((k.0, r));
                     }
-                    // A formula that doesn't parse evaluates to #NAME?.
+                    // A formula that doesn't parse evaluates to #ERROR! (Sheets' formula parse error).
                     if let Some(cell) = wb.sheet_mut(k.0).and_then(|s| s.cells.get_mut(k.1))
                         && cell.formula.is_some()
                     {
-                        cell.value = Value::Error(CellError::Name);
+                        cell.value = Value::Error(CellError::Parse);
                         self.spill_errors.remove(&k);
                     }
                 }

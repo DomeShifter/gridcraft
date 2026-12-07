@@ -6984,3 +6984,35 @@ fn chart_value_axis_bounds_are_set_cleared_and_checked() {
     s.execute("edit.undo", json!({})).unwrap();
     assert_eq!(bounds(&s), gridcraft_model::AxisBounds { min: Some(0.0), max: Some(10.0) });
 }
+
+#[test]
+fn a_broken_formula_is_kept_as_typed_and_shows_error() {
+    let mut s = s();
+    // Missing closing bracket with the wrong argument count, an unclosed string, a stray bracket.
+    for (cell, typed) in [("A1", "=IF(B1"), ("A3", "=SUM(\"x)"), ("A4", "=1+2)"), ("A5", "=IF(B1)")] {
+        s.execute("cell.set", json!({"cell": cell, "input": typed, "keepBroken": true})).unwrap();
+        assert_eq!(v(&s, cell), Value::Error(gridcraft_core::CellError::Parse), "{typed}");
+        let d = s.doc().unwrap();
+        let c = d.wb.active().unwrap().cell(CellRef::parse(cell).unwrap()).unwrap();
+        assert_eq!(c.input_text(), typed, "kept as typed");
+    }
+    // A cell that refers to it gets #ERROR! too, and recovers once the text is fixed.
+    s.execute("cell.set", json!({"cell": "A2", "input": "=A1+1", "keepBroken": true})).unwrap();
+    assert_eq!(v(&s, "A2"), Value::Error(gridcraft_core::CellError::Parse));
+    s.execute("cell.set", json!({"cell": "A1", "input": "=IF(TRUE,1,2)", "keepBroken": true})).unwrap();
+    assert_eq!(v(&s, "A2"), Value::Number(2.0));
+    // Save and reload: the JSON form keeps the text and the error.
+    s.execute("cell.set", json!({"cell": "A1", "input": "=IF(B1", "keepBroken": true})).unwrap();
+    let json = serde_json::to_string(&s.doc().unwrap().wb).unwrap();
+    let back: gridcraft_model::Workbook = serde_json::from_str(&json).unwrap();
+    let sh = back.active().unwrap();
+    assert_eq!(sh.cell(CellRef::parse("A1").unwrap()).unwrap().input_text(), "=IF(B1");
+    assert_eq!(sh.value(CellRef::parse("A1").unwrap()), Value::Error(gridcraft_core::CellError::Parse));
+    // The reason a cell can't be read, for its hover text.
+    assert!(crate::cmd::edit::formula_problem("=IF(B1").unwrap().starts_with("Wrong number of arguments. IF has too few"));
+    assert!(crate::cmd::edit::formula_problem("=1+").unwrap().starts_with("Formula parse error."));
+    assert!(crate::cmd::edit::formula_problem("=SUM(1,2)").is_none());
+    // Pasted text that isn't a valid formula still stays text.
+    s.execute("edit.paste", json!({"at": "C1", "text": "=DATEDIF(1,2)\n"})).unwrap();
+    assert_eq!(v(&s, "C1"), Value::text("=DATEDIF(1,2)"));
+}

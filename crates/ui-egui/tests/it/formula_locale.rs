@@ -24,7 +24,8 @@ fn enter(app: &mut SheetApp, text: &str) -> bool {
 #[test]
 fn language_controls_entry_display_persistence_and_xlsx_roundtrip() {
     let mut app = app();
-    assert!(!enter(&mut app, "=SUM(1;2)"));
+    // A formula that can't be read is kept as typed (card 308), not refused.
+    assert!(enter(&mut app, "=SUM(1;2)"));
     app.run("app.language.set", json!({"language":"es"})).unwrap();
     assert!(enter(&mut app, "=SI(VERDADERO;SUMA(1,5;2,25);0)"));
     assert_eq!(formula(&app), "IF(TRUE,SUM(1.5,2.25),0)");

@@ -89,6 +89,35 @@ pub(crate) fn input_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gri
     Ok(Some(Cell { value: parsed.value, formula: None, style, py: None }))
 }
 
+/// Like [`input_to_cell`] for what a person types into a cell: a formula that can't be entered
+/// (it doesn't parse, or a function has the wrong number of arguments) is kept as typed and shows
+/// `#ERROR!`, as in Google Sheets, instead of being refused. Paste, find and replace and the other
+/// callers of `input_to_cell` still refuse it.
+pub(crate) fn typed_input_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gridcraft_model::Workbook) -> Result<Option<Cell>> {
+    match input_to_cell(input, sheet, at, wb) {
+        Err(_) if is_formula_input(input) && !gridcraft_model::python::is_py_formula(input) => {
+            let style = wb.sheet(sheet).map(|sh| sh.style_id(at)).unwrap_or_default();
+            let mut cell = Cell::formula(Formula::new(input.strip_prefix('=').unwrap_or(input)));
+            cell.style = style;
+            Ok(Some(cell))
+        }
+        r => r,
+    }
+}
+
+/// Why a formula can't be entered, in Sheets' words (`Formula parse error.` plus the reason), or
+/// `None` when it can. `formula` is the cell's formula text, with or without the `=`.
+pub fn formula_problem(formula: &str) -> Option<String> {
+    let body = formula.strip_prefix('=').unwrap_or(formula);
+    match parse_typed_formula(body) {
+        Err(EngineError::Other(m)) => {
+            Some(format!("Formula parse error. {}.", m.strip_prefix("There's a problem with this formula: ").unwrap_or(&m).trim_end_matches('.')))
+        }
+        Err(e) => Some(format!("Formula parse error. {e}")),
+        Ok(expr) => check_arg_counts(&expr).err().map(|e| format!("Wrong number of arguments. {e}.")),
+    }
+}
+
 /// Parses a formula as it is typed (without the `=`). Excel closes missing parentheses for you,
 /// and refuses a formula that still doesn't parse.
 pub(crate) fn parse_typed_formula(body: &str) -> Result<gridcraft_formula::Expr> {
@@ -128,6 +157,11 @@ pub(super) fn cell_set(s: &mut Session, p: &Json) -> Result<Json> {
     // Both spellings take a string, number or boolean, as typed (#697).
     let input = p.get("input").or_else(|| p.get("value")).map(json_to_input).ok_or_else(|| bad("cell.set", "missing `input` (or `value`)"))?;
     let array = bool_param(p, "array").unwrap_or(false);
+    // Typed into a cell by a person: a formula that can't be read is kept (`#ERROR!`), not refused.
+    let keep_broken = bool_param(p, "keepBroken").unwrap_or(false);
+    let enter = |input: &str, sheet, at, wb: &mut gridcraft_model::Workbook| {
+        if keep_broken { typed_input_to_cell(input, sheet, at, wb) } else { input_to_cell(input, sheet, at, wb) }
+    };
     let d = s.doc()?;
     if let Some(sh) = d.wb.sheet(sheet)
         && sh.is_protected()
@@ -147,7 +181,7 @@ pub(super) fn cell_set(s: &mut Session, p: &Json) -> Result<Json> {
             if !range.is_single() && cx.wb.sheet(sheet).is_some_and(|sh| sh.tables.iter().any(|t| t.range.intersects(&range))) {
                 return Err(EngineError::Other("Multi-cell array formulas aren't allowed in tables.".into()));
             }
-            let mut cell = input_to_cell(&input, sheet, range.start, &mut cx.wb)?.unwrap_or_default();
+            let mut cell = enter(&input, sheet, range.start, &mut cx.wb)?.unwrap_or_default();
             if let Some(f) = cell.formula.as_mut() {
                 std::sync::Arc::make_mut(f).array = Some(range);
             }
@@ -163,7 +197,7 @@ pub(super) fn cell_set(s: &mut Session, p: &Json) -> Result<Json> {
             cx.touch(sheet, range.start);
             return Ok(Json::Null);
         }
-        let cell = input_to_cell(&input, sheet, at, &mut cx.wb)?;
+        let cell = enter(&input, sheet, at, &mut cx.wb)?;
         let sh = cx.sheet_mut(sheet)?;
         match cell {
             Some(c) => sh.set_cell(at, c),

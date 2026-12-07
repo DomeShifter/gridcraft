@@ -29,10 +29,13 @@ pub enum CellError {
     Timeout,
     /// Python can't run here: the workbook's content isn't enabled, or this build has no Python.
     Blocked,
+    /// A formula typed in that doesn't parse, or calls a function with the wrong number of
+    /// arguments: kept as typed and shown as Sheets' `#ERROR!`.
+    Parse,
 }
 
 impl CellError {
-    pub const ALL: [CellError; 14] = [
+    pub const ALL: [CellError; 15] = [
         CellError::Null,
         CellError::Div0,
         CellError::Value,
@@ -47,6 +50,7 @@ impl CellError {
         CellError::Busy,
         CellError::Timeout,
         CellError::Blocked,
+        CellError::Parse,
     ];
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -65,6 +69,7 @@ impl CellError {
             CellError::Busy => "#BUSY!",
             CellError::Timeout => "#TIMEOUT!",
             CellError::Blocked => "#BLOCKED!",
+            CellError::Parse => "#ERROR!",
         }
     }
     /// `ERROR.TYPE` number. Microsoft documents 1 to 8; 9 (#SPILL!), 11 (#BLOCKED!) and 14 (#CALC!)
@@ -85,6 +90,7 @@ impl CellError {
             CellError::Calc => 14,
             CellError::Circ => 15,
             CellError::Blocked => 11,
+            CellError::Parse => 22,
             CellError::Python => 19,
             CellError::Busy => 20,
             CellError::Timeout => 21,
