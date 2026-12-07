@@ -514,7 +514,22 @@ fn add_rows_bar(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, sh: &Sheet) {
     let mut add = false;
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
         // The sheet stays white in both looks, so widgets on it use the light look's colours.
-        ui.style_mut().visuals = ui.ctx().style_of(egui::Theme::Light).visuals.clone();
+        // Built from the light palette directly, not read back from the context's light slot, so it
+        // cannot pick up the dark look whatever the host did to the slots.
+        let t = Tokens::for_mode(ui.ctx(), false);
+        let v = &mut ui.style_mut().visuals;
+        *v = egui::Visuals::light();
+        v.extreme_bg_color = t.input_bg;
+        v.selection.bg_fill = t.accent_soft;
+        v.selection.stroke = egui::Stroke::new(1.0, t.accent);
+        v.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, t.text);
+        v.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, t.text);
+        v.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, t.text);
+        v.widgets.active.fg_stroke = egui::Stroke::new(1.0, t.text);
+        v.widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+        v.widgets.hovered.weak_bg_fill = t.hover;
+        v.widgets.active.weak_bg_fill = t.pressed;
+        v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, t.input_border);
         add = ui.button(lang.tr("Add")).clicked();
         let field = ui.add(egui::TextEdit::singleline(&mut text).id(id.with("field")).desired_width(64.0));
         ui.label(lang.tr("more rows at the bottom"));
