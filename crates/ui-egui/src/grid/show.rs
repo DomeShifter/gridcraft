@@ -378,7 +378,10 @@ fn show_grid_interactions(app: &mut SheetApp, ui: &mut egui::Ui, resp: &egui::Re
     }
     update_cursor(app, ui, resp, geo, sh);
     crate::text_box::show(app, ui, geo, sh);
-    if app.editor.as_ref().is_some_and(|e| !e.from_formula_bar) {
+    // StarSheets 0137 (card 307): the cell shows the text being typed wherever it is typed, as
+    // in Sheets: typing in the formula bar keeps the in-cell editor in step (both edit the same
+    // text). Python code is edited in the bar only.
+    if app.editor.as_ref().is_some_and(|e| !e.python) {
         in_cell_editor(app, ui, geo, sh, wb);
     }
     filter_menu(app, ui, geo, previous_popups.0 == app.grid.filter_menu);

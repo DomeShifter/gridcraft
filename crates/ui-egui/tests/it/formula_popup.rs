@@ -92,7 +92,8 @@ fn paints_visible_text(output: &egui::FullOutput, text: &str, cells: Rect) -> bo
 }
 
 #[test]
-/// Formula-bar help stays visible while the sheet scrolls.
+/// Formula-bar help stays visible while the sheet scrolls: beside the cell while it shows (as in
+/// Sheets, StarSheets 0137), under the bar once the cell scrolls away.
 fn formula_bar_hint_remains_visible_when_the_worksheet_scrolls() {
     let ctx = Context::default();
     ctx.set_fonts(gridcraft_ui_egui::theme::pinned_font_definitions());
@@ -102,7 +103,8 @@ fn formula_bar_hint_remains_visible_when_the_worksheet_scrolls() {
     frames(&ctx, &mut app);
     app.begin_edit(Some("=SUM(".into()), true);
     frames(&ctx, &mut app);
-    assert!(visible(&ctx, "gridcraft.formula_bar"));
+    assert!(visible(&ctx, "gridcraft.cell_editor"));
+    assert!(!visible(&ctx, "gridcraft.formula_bar"));
     app.view_mut().unwrap().scroll.y = 400.0;
     frames(&ctx, &mut app);
     assert!(visible(&ctx, "gridcraft.formula_bar"));

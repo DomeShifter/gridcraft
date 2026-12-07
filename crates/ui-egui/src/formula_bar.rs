@@ -571,6 +571,8 @@ fn show_edit<'t>(
 /// `max_height` of text and scrolls beyond that, keeping the caret in view.
 /// Where the in-cell editor (grid/editor.rs) leaves the edited cell's font colour.
 pub(crate) const CELL_INK: &str = "gridcraft.cell_editor.ink";
+/// (on screen, frame) of the in-cell editor, kept by grid/editor.rs (StarSheets 0137).
+pub(crate) const CELL_EDITOR_SHOWN: &str = "gridcraft.cell_editor.shown";
 
 pub fn editor_widget(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, font: FontId, multiline: bool, width: f32, max_height: f32) -> EditorInfo {
     if app.editor.as_ref().is_some_and(|e| e.python) {
@@ -689,8 +691,11 @@ pub fn editor_widget(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, font: 
         ed.enter_mode = false;
         app.session.mode = gridcraft_engine::Mode::Edit;
     }
+    // Only the editor being typed in moves the caret: both editors show the same text now, and
+    // the other one's own (stale) cursor must not move it back (StarSheets 0137).
     if !synced
         && !dialog_open
+        && (mine || resp.has_focus())
         && let Some(r) = output.cursor_range
     {
         ed.caret = r.primary.index.into();
@@ -736,7 +741,13 @@ pub fn editor_widget(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, font: 
             gridcraft_engine::Mode::Edit
         };
     }
-    show_editor_suggestions(ui, EditorSuggestion { app, id, resp: &resp, ed: &mut ed, galley: &output.galley, tokens: &t, mine });
+    // The argument hint and autocomplete go with the cell, as in Sheets, wherever the text is
+    // typed: under the formula bar only while the edited cell is off screen (StarSheets 0137).
+    let cell_shown = ui.ctx().data(|d| d.get_temp::<(bool, u64)>(egui::Id::unique(CELL_EDITOR_SHOWN))).is_some_and(|(shown, frame)| {
+        shown && ui.ctx().cumulative_frame_nr().saturating_sub(frame) <= 1
+    });
+    let host = if on_sheet { true } else { mine && !cell_shown };
+    show_editor_suggestions(ui, EditorSuggestion { app, id, resp: &resp, ed: &mut ed, galley: &output.galley, tokens: &t, mine: host });
     let lines = output.galley.rows.len().max(1);
     let caret = Some(output.galley.pos_from_cursor(egui::text::CCursor::new(ed.caret)).translate(output.galley_pos.to_vec2()));
     if to_python && !app.draft_in_spill(&ed) {
@@ -1410,7 +1421,7 @@ fn show_editor_suggestions(ui: &mut egui::Ui, suggestion: EditorSuggestion<'_>) 
         let below = resp.rect.left_bottom() + vec2(0.0, 4.0);
         let language = app.ui.language;
         // Areas have their own clip rect: keep cell helpers inside the worksheet.
-        let bounds = if ed.from_formula_bar { ui.ctx().content_rect() } else { ui.clip_rect() };
+        let bounds = if id == egui::Id::unique("gridcraft.formula_bar") { ui.ctx().content_rect() } else { ui.clip_rect() };
         // Never over the text being typed: when the list (its size last frame) doesn't fit below,
         // it opens above the editor instead of being pushed up over it.
         let height = ui.ctx().memory(|m| m.area_rect(id.with("ac"))).map_or(0.0, |r| r.height());

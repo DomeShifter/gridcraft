@@ -97,6 +97,10 @@ fn draw_in_cell_editor(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, sh: &Sh
     let screen_quadrant = geo.mirror_rect(quadrant);
     let on_screen = cell_visible && erect.intersect(screen_quadrant).is_positive() && !geo.hidden_under_frozen(sh, cell);
     let clip = if on_screen { ui.clip_rect().intersect(screen_quadrant) } else { Rect::NOTHING };
+    // Where the cell's helpers (argument hint, autocomplete) go this frame and next: beside the
+    // cell when it is on screen, under the formula bar only when it isn't (formula_bar.rs).
+    let frame = ui.ctx().cumulative_frame_nr();
+    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(crate::formula_bar::CELL_EDITOR_SHOWN), (on_screen, frame)));
     let painter = ui.painter().with_clip_rect(clip);
     painter.rect_filled(erect, 0.0, fill);
     painter.rect_stroke(erect.expand(1.0), 0.0, Stroke::new(2.0, Tokens::get(ui.ctx()).sel_border), StrokeKind::Middle);
