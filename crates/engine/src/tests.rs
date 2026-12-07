@@ -7016,3 +7016,24 @@ fn a_broken_formula_is_kept_as_typed_and_shows_error() {
     s.execute("edit.paste", json!({"at": "C1", "text": "=DATEDIF(1,2)\n"})).unwrap();
     assert_eq!(v(&s, "C1"), Value::text("=DATEDIF(1,2)"));
 }
+
+#[test]
+fn typed_text_with_a_leading_plus_or_minus_stays_plain_text() {
+    let mut s = s();
+    for (cell, typed) in [("B1", "-don't do it"), ("B2", "- shopping list"), ("B3", "+44 7700 900123"), ("B4", "-5 apples")] {
+        s.execute("cell.set", json!({"cell": cell, "input": typed, "keepBroken": true})).unwrap();
+        assert_eq!(v(&s, cell), Value::text(typed), "{typed}");
+        let d = s.doc().unwrap();
+        let c = d.wb.active().unwrap().cell(CellRef::parse(cell).unwrap()).unwrap();
+        assert!(c.formula.is_none(), "{typed} is not a formula");
+        assert_eq!(c.input_text(), typed, "{typed} reads back as typed");
+    }
+    // A broken formula (starts with "=") is still kept as one.
+    s.execute("cell.set", json!({"cell": "B5", "input": "=SUM(", "keepBroken": true})).unwrap();
+    assert_eq!(v(&s, "B5"), Value::Error(gridcraft_core::CellError::Parse));
+    // A "+"/"-" that is a formula or number behaves as before.
+    s.execute("cell.set", json!({"cell": "B6", "input": "-SUM(1,2)", "keepBroken": true})).unwrap();
+    assert_eq!(v(&s, "B6"), Value::Number(-3.0));
+    s.execute("cell.set", json!({"cell": "B7", "input": "-5", "keepBroken": true})).unwrap();
+    assert_eq!(v(&s, "B7"), Value::Number(-5.0));
+}
