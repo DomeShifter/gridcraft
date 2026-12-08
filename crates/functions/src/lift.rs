@@ -167,7 +167,8 @@ mod tests {
         let s = spec();
         let out = crate::call(&s, &[rf(col(&[4.0])), n(1.0)], &mut TestCtx::default());
         assert_eq!(out, nv(5.0));
-        is_err(crate::call(&s, &[n(1.0)], &mut TestCtx::default()), CellError::Value);
+        // Wrong argument count is `#ERROR!` (CellError::Parse, Sheets' wording) since StarSheets 0113.
+        is_err(crate::call(&s, &[n(1.0)], &mut TestCtx::default()), CellError::Parse);
         let huge = crate::call(
             &s,
             &[av(gridcraft_core::Array::filled(1, 100_000, nv(1.0)).into()), av(gridcraft_core::Array::filled(100_000, 1, nv(1.0)).into())],
