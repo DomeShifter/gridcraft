@@ -163,8 +163,10 @@ fn sheets_filter_menu(
     const W: f32 = FILTER_MENU_W;
     let view = fcx.view;
     const GREEN: egui::Color32 = egui::Color32::from_rgb(0x14, 0x6C, 0x2E);
-    const LINK: egui::Color32 = egui::Color32::from_rgb(0x1A, 0x73, 0xE8);
-    let grey = egui::Color32::from_gray(0x5F);
+    // Text, links and the hover grey come from the look's tokens, so they read on the menu in both
+    // the light and dark looks (a fixed grey or blue was ~2-3:1 on the dark menu).
+    let tok = crate::theme::Tokens::get(ui.ctx());
+    let (link, grey) = (tok.accent, tok.text_dim);
     let mut close = false;
     let area = egui::Area::new(egui::Id::unique("filter_menu")).fixed_pos(at + vec2(-W + 40.0, 10.0)).order(egui::Order::Foreground);
     let response = area.show(ui.ctx(), |ui| {
@@ -219,9 +221,9 @@ fn sheets_filter_menu(
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    let all = ui.add(egui::Label::new(egui::RichText::new(format!("Select all {shown}")).color(LINK).underline()).sense(Sense::click()));
-                    ui.label(egui::RichText::new("-").color(LINK));
-                    let none = ui.add(egui::Label::new(egui::RichText::new("Clear").color(LINK).underline()).sense(Sense::click()));
+                    let all = ui.add(egui::Label::new(egui::RichText::new(format!("Select all {shown}")).color(link).underline()).sense(Sense::click()));
+                    ui.label(egui::RichText::new("-").color(link));
+                    let none = ui.add(egui::Label::new(egui::RichText::new("Clear").color(link).underline()).sense(Sense::click()));
                     if all.clicked() || none.clicked() {
                         for c in checks.iter_mut().filter(|(v, _)| matches(v)) {
                             c.1 = all.clicked();
@@ -241,13 +243,13 @@ fn sheets_filter_menu(
                     for (v, on) in checks.iter_mut().filter(|(v, _)| matches(v)) {
                         let (r, resp) = ui.allocate_exact_size(vec2(W - 56.0, 32.0), Sense::click());
                         if resp.hovered() {
-                            ui.painter().rect_filled(r, 0.0, egui::Color32::from_gray(0xF1));
+                            ui.painter().rect_filled(r, 0.0, tok.hover);
                         }
                         if *on {
                             let c = r.left_center() + vec2(14.0, 0.0);
-                            ui.painter().line(vec![c + vec2(-5.0, 0.0), c + vec2(-1.5, 3.5), c + vec2(5.5, -4.0)], Stroke::new(1.6, egui::Color32::from_gray(0x44)));
+                            ui.painter().line(vec![c + vec2(-5.0, 0.0), c + vec2(-1.5, 3.5), c + vec2(5.5, -4.0)], Stroke::new(1.6, tok.text));
                         }
-                        ui.painter().text(r.left_center() + vec2(36.0, 0.0), egui::Align2::LEFT_CENTER, v.as_str(), egui::FontId::proportional(14.0), egui::Color32::from_gray(0x20));
+                        ui.painter().text(r.left_center() + vec2(36.0, 0.0), egui::Align2::LEFT_CENTER, v.as_str(), egui::FontId::proportional(14.0), tok.text);
                         if resp.clicked() {
                             *on = !*on;
                         }
@@ -339,7 +341,8 @@ fn colour_section(
     ticked: Option<(bool, Color)>,
 ) -> Option<(bool, Color)> {
     const W: f32 = FILTER_MENU_W;
-    let grey = egui::Color32::from_gray(0x5F);
+    let tok = crate::theme::Tokens::get(ui.ctx());
+    let grey = tok.text_dim;
     let mut open: bool = ui.ctx().data_mut(|d| d.get_temp(open_key)).unwrap_or(false);
     let label = format!("{}  {title}", if open { "▾" } else { "▸" });
     if ui.add_sized([W, 32.0], (look.row)(&label, "")).clicked() {
@@ -360,17 +363,17 @@ fn colour_section(
         for (color, shown) in list {
             let (r, resp) = ui.allocate_exact_size(vec2(W, 28.0), Sense::click());
             if resp.hovered() {
-                ui.painter().rect_filled(r, 0.0, egui::Color32::from_gray(0xF1));
+                ui.painter().rect_filled(r, 0.0, tok.hover);
             }
             if ticked == Some((fill, *color)) {
                 let c = r.left_center() + vec2(22.0, 0.0);
-                ui.painter().line(vec![c + vec2(-5.0, 0.0), c + vec2(-1.5, 3.5), c + vec2(5.5, -4.0)], Stroke::new(1.6, egui::Color32::from_gray(0x44)));
+                ui.painter().line(vec![c + vec2(-5.0, 0.0), c + vec2(-1.5, 3.5), c + vec2(5.5, -4.0)], Stroke::new(1.6, tok.text));
             }
             let sw = Rect::from_center_size(r.left_center() + vec2(46.0, 0.0), vec2(16.0, 16.0));
             ui.painter().rect_filled(sw, 3.0, *shown);
             ui.painter().rect_stroke(sw, 3.0, Stroke::new(1.0, egui::Color32::from_gray(0xC4)), egui::StrokeKind::Inside);
             let hex = format!("#{:02X}{:02X}{:02X}", shown.r(), shown.g(), shown.b());
-            ui.painter().text(r.left_center() + vec2(64.0, 0.0), egui::Align2::LEFT_CENTER, hex, egui::FontId::proportional(13.0), egui::Color32::from_gray(0x20));
+            ui.painter().text(r.left_center() + vec2(64.0, 0.0), egui::Align2::LEFT_CENTER, hex, egui::FontId::proportional(13.0), tok.text);
             if resp.clicked() {
                 picked = Some((fill, *color));
             }
