@@ -87,3 +87,30 @@ fn many_merges_fit_rows_the_same_and_skip_merged_cells() {
     assert_eq!(sh.row_height(3), default, "nor any row of the merge");
     assert!(sh.row_height(4) > 30.0 && sh.row_height(1_000) > 30.0, "rows beside other merges grow");
 }
+
+/// Rows of the wrapped text `text` in a column `width` px wide.
+fn wrapped_row_height(text: &str, width: u32) -> f32 {
+    let mut s = gridcraft_engine::Session::new();
+    s.new_workbook();
+    s.execute("home.columnWidth", json!({"cols": "A:A", "width": width})).unwrap();
+    s.execute("range.setValues", json!({"range": "A1", "values": [[text]]})).unwrap();
+    s.execute("home.wrapText", json!({"range": "A1", "on": true})).unwrap();
+    s.doc().unwrap().wb.active().unwrap().row_height(0)
+}
+
+#[test]
+fn a_wrapped_line_that_fits_the_column_stays_one_row_tall() {
+    // Measured: this text is 163.7 px wide in Roboto 10 pt, the font the grid draws; the old
+    // estimate said 182.8 px, so any column from 169 to 188 px drew one line in a double-height row.
+    let text = "KLEVV CRAS C925 / C925G";
+    let one = wrapped_row_height("x", 60);
+    for width in [170, 175, 180, 188, 189, 200] {
+        assert_eq!(wrapped_row_height(text, width), one, "fits in a {width} px column: one line");
+    }
+    // Less than the text needs (163.7 px plus 5 px of padding): it breaks before its last word.
+    for width in [120, 150, 160] {
+        assert!(wrapped_row_height(text, width) > one + 10.0, "does not fit in a {width} px column: two lines");
+    }
+    // One more character than fits gives two lines.
+    assert!(wrapped_row_height("KLEVV CRAS C925 / C925G W", 175) > one + 10.0);
+}

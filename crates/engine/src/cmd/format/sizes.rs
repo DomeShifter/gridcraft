@@ -170,33 +170,47 @@ pub fn approx_text_width(text: &str, size: f32, bold: bool) -> f32 {
     w * size * if bold { 1.07 } else { 1.0 } * 96.0 / 72.0
 }
 
-/// Text width in points for fitting a wrapped row's height. Tighter than [`approx_text_width`]
-/// (which column autofit keeps generous, so nothing is clipped): ASCII glyph widths are the larger
-/// of Roboto's and Arial's, the fonts Sheets-style and Excel-style sheets show. The generous table
-/// counted a space as 0.38 em (Roboto: 0.25), so long wrapped text was given a line too many and,
-/// bottom-aligned, showed a blank line above it.
+/// Advance widths of ASCII 0x20..=0x7E in Roboto Regular and Bold, in units of 1/2048 em: the font
+/// every cell without a bound face of its own is drawn in (`theme::cell_family`), so the row
+/// height a wrapped cell is given is decided on the widths the grid draws it with. Kerning is
+/// left out (a fraction of a pixel per line; the caller keeps a pixel of slack).
+const ROBOTO_ADVANCE: [u16; 95] = [
+    508, 528, 656, 1261, 1151, 1500, 1274, 358, 701, 713, 882, 1162,
+    403, 566, 540, 845, 1151, 1151, 1151, 1151, 1151, 1151, 1151, 1151,
+    1151, 1151, 496, 433, 1041, 1124, 1071, 968, 1839, 1336, 1276, 1333,
+    1344, 1164, 1132, 1395, 1461, 557, 1130, 1285, 1103, 1788, 1461, 1409,
+    1292, 1409, 1262, 1216, 1222, 1328, 1304, 1817, 1284, 1230, 1227, 543,
+    841, 543, 856, 924, 633, 1114, 1150, 1072, 1155, 1086, 712, 1150,
+    1128, 498, 490, 1038, 498, 1796, 1131, 1168, 1150, 1164, 694, 1057,
+    670, 1129, 992, 1539, 1016, 969, 1016, 693, 500, 693, 1393,
+];
+const ROBOTO_BOLD_ADVANCE: [u16; 95] = [
+    509, 554, 652, 1213, 1175, 1514, 1346, 330, 716, 719, 930, 1116,
+    504, 807, 594, 760, 1175, 1175, 1175, 1175, 1175, 1175, 1175, 1175,
+    1175, 1175, 577, 539, 1044, 1175, 1057, 1019, 1836, 1376, 1307, 1340,
+    1331, 1152, 1124, 1396, 1446, 599, 1144, 1302, 1108, 1793, 1445, 1412,
+    1320, 1412, 1312, 1261, 1269, 1350, 1338, 1792, 1300, 1268, 1243, 567,
+    863, 567, 897, 911, 676, 1096, 1152, 1067, 1153, 1106, 733, 1170,
+    1147, 542, 533, 1094, 542, 1774, 1148, 1156, 1152, 1155, 750, 1052,
+    693, 1147, 1037, 1504, 1042, 1031, 1042, 675, 516, 675, 1327,
+];
+
+/// Text width in points for fitting a wrapped row's height: the sum of Roboto's own advances for
+/// ASCII, the same font the grid draws with. The tables this replaced were estimates (capitals
+/// counted 0.73 em where Roboto's are 0.60-0.69), so a line that fitted in its column on screen
+/// still got a second line of row height: "KLEVV CRAS C925 / C925G" doubled its row in a column
+/// 20 px wider than the text. Other characters keep the old per-script estimates.
 pub fn wrap_text_width(text: &str, size: f32, bold: bool) -> f32 {
+    let table = if bold { &ROBOTO_BOLD_ADVANCE } else { &ROBOTO_ADVANCE };
     let mut w = 0.0;
     for c in text.chars() {
         w += match c {
-            ' ' | '!' | 'I' => 0.28,
-            'i' | 'l' | 'j' | '\'' | '.' | ',' | ':' | ';' | '|' => 0.25,
-            'f' => 0.35,
-            'r' | 't' | '(' | ')' | '-' | '[' | ']' => 0.34,
-            '/' | '\\' | '"' => 0.41,
-            'm' => 0.88,
-            'w' => 0.75,
-            'M' | 'W' => 0.95,
-            'a' | 'b' | 'd' | 'e' | 'g' | 'h' | 'n' | 'p' | 'q' | 'u' | 'o' => 0.57,
-            'c' | 'k' | 's' | 'v' | 'x' | 'y' | 'z' => 0.52,
-            c if c.is_ascii_uppercase() => 0.73,
-            c if c.is_ascii_digit() => 0.57,
-            c if c.is_ascii() => 0.6,
+            ' '..='~' => f32::from(table[c as usize - 0x20]) / 2048.0,
             c if is_zero_width(c) => 0.0,
             c => arabic_em(c).unwrap_or(1.0),
         };
     }
-    w * size * if bold { 1.07 } else { 1.0 } * 96.0 / 72.0
+    w * size * 96.0 / 72.0
 }
 
 /// Arabic vowel and Quranic marks, which sit on the previous letter, and invisible format
