@@ -34,7 +34,7 @@ use gridcraft_model::Workbook;
 use serde::Serialize;
 use serde_json::Value as Json;
 
-use crate::{DocState, EngineError, Result, Selection, Session};
+use crate::{DocState, EngineError, Result, Selection, Session, TextWidth};
 
 pub type Run = fn(&mut Session, &Json) -> Result<Json>;
 pub type Enabled = fn(&Session) -> std::result::Result<(), String>;
