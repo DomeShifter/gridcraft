@@ -171,7 +171,7 @@ fn set(s: &mut Session, p: &Json) -> Result<Json> {
     if !imports.set(key, state).map_err(|m| bad(ID, m))? {
         return Ok(json!({"changed": false}));
     }
-    let cells = commit(d, |cx| {
+    let cells = commit(d, None, |cx| {
         cx.wb.imports = imports;
         // The values come from the host, whatever protection the sheets showing them have.
         cx.protection_checked = true;

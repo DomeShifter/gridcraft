@@ -384,8 +384,9 @@ pub struct Ctx<'a> {
 }
 
 pub(crate) fn edit<R>(s: &mut Session, f: impl FnOnce(&mut Ctx) -> Result<R>) -> Result<R> {
+    let measure = s.text_width.clone();
     let d = s.doc_mut()?;
-    commit(d, |cx| {
+    commit(d, measure.as_ref(), |cx| {
         let r = f(cx)?;
         crate::tables::sync_headers(cx);
         Ok(r)
@@ -443,7 +444,7 @@ fn grow_for_spills(wb: &mut Workbook) {
     }
 }
 
-pub(crate) fn commit<R>(d: &mut DocState, f: impl FnOnce(&mut Ctx) -> Result<R>) -> Result<R> {
+pub(crate) fn commit<R>(d: &mut DocState, measure: Option<&TextWidth>, f: impl FnOnce(&mut Ctx) -> Result<R>) -> Result<R> {
     // `GRIDCRAFT_PROFILE` timing, never on wasm where the clock traps. `elapsed` on the epoch
     // reads the wall clock without the (disallowed) `now`.
     let t0 = if cfg!(target_arch = "wasm32") { None } else { std::env::var_os("GRIDCRAFT_PROFILE").map(|_| wall_clock()) };
@@ -512,7 +513,7 @@ pub(crate) fn commit<R>(d: &mut DocState, f: impl FnOnce(&mut Ctx) -> Result<R>)
             sweep = Some((si, MergeSweep::new(left)));
         }
         if let Some((_, sw)) = sweep.as_mut() {
-            fit_row_height(&mut wb, si, row, sw);
+            fit_row_height(&mut wb, si, row, sw, measure);
         }
     }
     if let Some(t0) = t0 {
@@ -753,8 +754,7 @@ fn same_content(a: Option<&gridcraft_model::Cell>, b: Option<&gridcraft_model::C
 /// words (egui's LayoutJob), so dividing the total width by the column width undercounts: each
 /// drawn line ends early at the last word that fits. A word wider than the column breaks
 /// mid-word, the way egui does. (#1969)
-fn wrapped_line_count(line: &str, width: f32, size: f32, bold: bool) -> f32 {
-    let word_w = |w: &str| crate::cmd::format::wrap_text_width(w, size, bold);
+fn wrapped_line_count(line: &str, width: f32, word_w: &dyn Fn(&str) -> f32) -> f32 {
     let space_w = word_w(" ");
     let mut lines = 1.0f32;
     let mut used = 0.0f32;
@@ -788,7 +788,7 @@ fn wrapped_line_count(line: &str, width: f32, size: f32, bold: bool) -> f32 {
 /// a multi-line value shows on one line and AutoFit gives a one-line row.
 pub fn auto_row_height(wb: &mut Workbook, si: usize, row: u32) {
     let mut sweep = MergeSweep::new(MERGE_FIT_WORK);
-    fit_row_height(wb, si, row, &mut sweep);
+    fit_row_height(wb, si, row, &mut sweep, None);
 }
 
 /// Most merge comparisons one auto-fit pass (a commit, or opening a workbook) makes. Past it the
@@ -876,7 +876,12 @@ fn line_height(size: f32) -> f32 {
 }
 
 /// [`auto_row_height`] with the sheet's merges taken from `sweep`.
-pub(crate) fn fit_row_height(wb: &mut Workbook, si: usize, row: u32, sweep: &mut MergeSweep) {
+///
+/// Wrapped text is measured with `measure`, the front end's own text measure (the one the grid
+/// draws with, and AutoFit Column Width uses), so a line that fits its column when drawn gets no
+/// second line of row height. Without a front end (server, CLI, file open) the engine's Roboto
+/// table stands in.
+pub(crate) fn fit_row_height(wb: &mut Workbook, si: usize, row: u32, sweep: &mut MergeSweep, measure: Option<&TextWidth>) {
     // Out of budget: the row keeps the height it has.
     if sweep.left() == 0 {
         return;
@@ -936,7 +941,11 @@ pub(crate) fn fit_row_height(wb: &mut Workbook, si: usize, row: u32, sweep: &mut
             if st.align.wrap {
                 let text = crate::display::cell_text(wb, sh, CellRef::new(row, c));
                 let w = sh.col_width(c).max(1.0) - 6.0;
-                lines = text.lines().map(|l| wrapped_line_count(l, w.max(1.0), size, st.font.bold)).sum::<f32>().max(1.0);
+                let word_w = |t: &str| match measure {
+                    Some(m) => m(t, &st.font, true),
+                    None => crate::cmd::format::wrap_text_width(t, size, st.font.bold),
+                };
+                lines = text.lines().map(|l| wrapped_line_count(l, w.max(1.0), &word_w)).sum::<f32>().max(1.0);
             }
         } else if line <= default + 0.5 {
             continue;

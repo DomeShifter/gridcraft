@@ -114,3 +114,22 @@ fn a_wrapped_line_that_fits_the_column_stays_one_row_tall() {
     // One more character than fits gives two lines.
     assert!(wrapped_row_height("KLEVV CRAS C925 / C925G W", 175) > one + 10.0);
 }
+
+#[test]
+fn wrapped_row_height_uses_the_front_ends_measure_when_it_has_one() {
+    // 100 px per word, 10 px per space: "aaa bbb" is 210 px. A 215 px column (209 for text) is too
+    // narrow, a 220 px one is not, whatever the engine's own table would say.
+    let height = |width: u32| {
+        let mut s = gridcraft_engine::Session::new();
+        s.new_workbook();
+        s.text_width = Some(std::sync::Arc::new(|t: &str, _: &gridcraft_engine::model::Font, _: bool| {
+            if t == " " { 10.0 } else { 100.0 * t.split(' ').count() as f32 }
+        }));
+        s.execute("home.columnWidth", json!({"cols": "A:A", "width": width})).unwrap();
+        s.execute("range.setValues", json!({"range": "A1", "values": [["aaa bbb"]]})).unwrap();
+        s.execute("home.wrapText", json!({"range": "A1", "on": true})).unwrap();
+        s.doc().unwrap().wb.active().unwrap().row_height(0)
+    };
+    assert!(height(214) > height(300) + 10.0, "210 px text in 208 px: two lines");
+    assert_eq!(height(220), height(300), "210 px text in 214 px: one line");
+}
