@@ -85,9 +85,13 @@ pub fn parse_input(s: &str, sys: DateSystem) -> Parsed {
         && t.chars().all(|c| c.is_ascii_digit() || c == decimal || c == group || c == ' ' || c == '\u{a0}' || c == '\u{202f}' || "+-%£€$eE".contains(c))
     {
         let plain: String = t.chars().filter(|c| *c != group && *c != ' ' && *c != '\u{a0}' && *c != '\u{202f}').map(|c| if c == decimal { '.' } else { c }).collect();
-        let p = parse_input(&plain, sys);
-        if matches!(p.value, Value::Number(_)) {
-            return p;
+        // With a decimal point and a group mark other than `,` ("1'234.56"), "1234.5" maps to
+        // itself: reading it again would never end (a stack overflow). It is read below instead.
+        if plain != t {
+            let p = parse_input(&plain, sys);
+            if matches!(p.value, Value::Number(_)) {
+                return p;
+            }
         }
     }
     if t.eq_ignore_ascii_case("TRUE") {
@@ -467,6 +471,18 @@ mod tests {
 
     fn p(s: &str) -> Parsed {
         parse_input(s, DateSystem::D1900)
+    }
+
+    /// StarSheets 0138: a decimal point with a group mark other than `,` ("1'234.56") read a
+    /// plain "1234.5" again and again until the stack overflowed.
+    #[test]
+    fn point_decimal_with_other_group_mark_reads_numbers() {
+        set_number_separators('.', '\'');
+        assert_eq!(p("1234.5").value, Value::number(1234.5));
+        assert_eq!(p("1'234.5").value, Value::number(1234.5));
+        assert_eq!(p("-0.25").value, Value::number(-0.25));
+        assert_eq!(p("abc.d").value, Value::text("abc.d"));
+        set_number_separators('.', ',');
     }
 
     /// #2163: digits too many for a finite number don't make one (∞/∞ was NaN).
