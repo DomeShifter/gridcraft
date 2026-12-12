@@ -34,7 +34,7 @@ impl El {
         self.attrs.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str())
     }
     pub fn attr_u32(&self, k: &str) -> Option<u32> {
-        self.attr(k).and_then(|v| v.trim().parse::<u32>().ok())
+        parse_u32(self.attr(k))
     }
     pub fn attr_i64(&self, k: &str) -> Option<i64> {
         self.attr(k).and_then(|v| v.trim().parse::<i64>().ok())
@@ -71,6 +71,108 @@ impl El {
     pub fn child_val(&self, name: &str) -> Option<&str> {
         self.child(name).and_then(|c| c.attr("val"))
     }
+}
+
+/// The one `u32` attribute reading every element and [`CellSrc`] shares.
+fn parse_u32(v: Option<&str>) -> Option<u32> {
+    v.and_then(|v| v.trim().parse::<u32>().ok())
+}
+
+/// What the worksheet reader asks of a cell (`<c>`): its attributes and children. A full
+/// [`El`] and a [`BareCell`] answer the same questions, so one reader decides what every cell is.
+pub trait CellSrc {
+    fn attr(&self, k: &str) -> Option<&str>;
+    fn child(&self, name: &str) -> Option<&El>;
+    fn attr_u32(&self, k: &str) -> Option<u32> {
+        parse_u32(CellSrc::attr(self, k))
+    }
+}
+
+impl CellSrc for El {
+    fn attr(&self, k: &str) -> Option<&str> {
+        El::attr(self, k)
+    }
+    fn child(&self, name: &str) -> Option<&El> {
+        El::child(self, name)
+    }
+}
+
+/// Longest `r` or `s` value a [`BareCell`] holds (`XFD1048576` is 10 bytes); longer ones take
+/// the full element path.
+const BARE_MAX: usize = 15;
+
+/// A formatting-only cell, `<c r="A1" s="3"/>`, kept as its two attribute texts instead of an
+/// [`El`] (which costs five heap allocations). Only the plainest spelling qualifies: an
+/// unprefixed, self-closing `c` whose attributes are at most one `r` (`[A-Z]+[0-9]+`) and at
+/// most one `s` (`[0-9]+`), so the raw text is exactly what the full path would decode.
+/// Anything else (other attributes, children, prefixes, entities, repeats, spaces inside a
+/// value) is read as a full element.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BareCell {
+    r: [u8; BARE_MAX],
+    r_len: u8,
+    s: [u8; BARE_MAX],
+    s_len: u8,
+}
+
+impl BareCell {
+    fn parse(e: &BytesStart<'_>) -> Option<BareCell> {
+        if e.name().as_ref() != b"c" {
+            return None;
+        }
+        let mut cell = BareCell::default();
+        for a in e.attributes().with_checks(false) {
+            let a = a.ok()?;
+            let v: &[u8] = &a.value;
+            if v.is_empty() || v.len() > BARE_MAX {
+                return None;
+            }
+            let (buf, len) = match a.key.as_ref() {
+                b"r" if cell.r_len == 0 => {
+                    let letters = v.iter().take_while(|b| b.is_ascii_uppercase()).count();
+                    if letters == 0 || letters == v.len() || !v.get(letters..)?.iter().all(u8::is_ascii_digit) {
+                        return None;
+                    }
+                    (&mut cell.r, &mut cell.r_len)
+                }
+                b"s" if cell.s_len == 0 => {
+                    if !v.iter().all(u8::is_ascii_digit) {
+                        return None;
+                    }
+                    (&mut cell.s, &mut cell.s_len)
+                }
+                _ => return None,
+            };
+            buf.get_mut(..v.len())?.copy_from_slice(v);
+            *len = u8::try_from(v.len()).ok()?;
+        }
+        Some(cell)
+    }
+}
+
+impl CellSrc for BareCell {
+    fn attr(&self, k: &str) -> Option<&str> {
+        let (buf, len) = match k {
+            "r" => (&self.r, self.r_len),
+            "s" => (&self.s, self.s_len),
+            _ => return None,
+        };
+        if len == 0 {
+            return None;
+        }
+        std::str::from_utf8(buf.get(..usize::from(len))?).ok()
+    }
+    fn child(&self, _: &str) -> Option<&El> {
+        None
+    }
+}
+
+/// One child of a streamed worksheet row, in document order: a [`BareCell`], or the index of a
+/// full element in the row's `children`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RowItem {
+    Bare(BareCell),
+    Kid(u32),
 }
 
 /// Text of a SpreadsheetML string item (`<si>`, `<is>`, comment `<text>`): `<t>` and rich text
@@ -241,6 +343,21 @@ pub fn first_start(xml: &[u8], local_name: &str) -> Option<El> {
 /// tree. Deeper elements of the same name (the `xdr:row` of a form control's anchor) stay in the
 /// tree.
 pub fn parse_streaming(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Result<(), IoError>) -> Result<El, IoError> {
+    parse_inner(xml, split, false, &mut |el, _| cb(el))
+}
+
+/// [`parse_streaming`] of a worksheet, handing out each `row`. With `bare`, a row's plain
+/// formatting-only cells come as [`BareCell`]s and the row's children in document order as the
+/// second argument ([`RowItem`]); without it (and for an element that is not a streamed row) the
+/// second argument is `None` and every cell is in `children`, as [`parse_streaming`] gives it.
+/// Either way each cell counts once towards [`MAX_XML_NODES`].
+pub fn parse_rows(xml: &[u8], bare: bool, cb: &mut dyn FnMut(El, Option<&[RowItem]>) -> Result<(), IoError>) -> Result<El, IoError> {
+    parse_inner(xml, &["row"], bare, cb)
+}
+
+type RowCb<'c> = dyn FnMut(El, Option<&[RowItem]>) -> Result<(), IoError> + 'c;
+
+fn parse_inner(xml: &[u8], split: &[&str], bare: bool, cb: &mut RowCb<'_>) -> Result<El, IoError> {
     let data = to_utf8(xml);
     let mut reader = Reader::from_reader(data.as_ref());
     {
@@ -260,13 +377,19 @@ pub fn parse_streaming(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Res
     // table of any size passes: `kept_at_start` remembers the count when each open element began.
     let mut kept = 0usize;
     let mut kept_at_start: Vec<usize> = Vec::new();
+    // With `bare`, the children of each open streamed `row`, in order (`None` for every other
+    // open element); parallel to `stack`.
+    let mut items: Vec<Option<Vec<RowItem>>> = Vec::new();
     // Attach a finished element to its parent (or emit it / make it the root).
+    #[allow(clippy::too_many_arguments)]
     fn finish(
         stack: &mut [El],
+        items: &mut [Option<Vec<RowItem>>],
         root: &mut Option<El>,
         el: El,
+        own: Option<Vec<RowItem>>,
         split: &[&str],
-        cb: &mut dyn FnMut(El) -> Result<(), IoError>,
+        cb: &mut RowCb<'_>,
         kept: &mut usize,
         kept_at_start: Option<usize>,
     ) -> Result<(), IoError> {
@@ -274,7 +397,7 @@ pub fn parse_streaming(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Res
         match stack.last_mut() {
             Some(parent) => {
                 if shallow && split.contains(&el.name.as_str()) {
-                    cb(el)?;
+                    cb(el, own.as_deref())?;
                     // The element and everything parsed inside it have left the tree.
                     if let Some(k) = kept_at_start {
                         *kept = k;
@@ -283,6 +406,9 @@ pub fn parse_streaming(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Res
                     *kept = kept.saturating_add(1);
                     if *kept > MAX_XML_NODES {
                         return Err(IoError::Xml(format!("the part holds more than {MAX_XML_NODES} elements")));
+                    }
+                    if let Some(Some(list)) = items.last_mut() {
+                        list.push(RowItem::Kid(u32::try_from(parent.children.len()).unwrap_or(u32::MAX)));
                     }
                     parent.children.push(el);
                 }
@@ -302,17 +428,32 @@ pub fn parse_streaming(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Res
                 if stack.len() >= MAX_DEPTH {
                     return Err(IoError::Xml("XML nested too deeply".into()));
                 }
-                stack.push(start_el(&e));
+                let el = start_el(&e);
+                // A row that will be handed out (a child or grandchild of the root) collects its
+                // children in order, so plain formatting-only cells need no element.
+                let row = bare && (1..=2).contains(&stack.len()) && el.name == "row" && split.contains(&"row");
+                stack.push(el);
+                items.push(row.then(Vec::new));
                 kept_at_start.push(kept);
             }
             Event::Empty(e) => {
-                let el = start_el(&e);
-                finish(&mut stack, &mut root, el, split, cb, &mut kept, None)?;
+                if bare && let Some(Some(list)) = items.last_mut() && let Some(cell) = BareCell::parse(&e) {
+                    // Counted exactly as the element it stands for.
+                    kept = kept.saturating_add(1);
+                    if kept > MAX_XML_NODES {
+                        return Err(IoError::Xml(format!("the part holds more than {MAX_XML_NODES} elements")));
+                    }
+                    list.push(RowItem::Bare(cell));
+                } else {
+                    let el = start_el(&e);
+                    finish(&mut stack, &mut items, &mut root, el, None, split, cb, &mut kept, None)?;
+                }
             }
             Event::End(_) => {
                 if let Some(el) = stack.pop() {
+                    let own = items.pop().flatten();
                     let at_start = kept_at_start.pop();
-                    finish(&mut stack, &mut root, el, split, cb, &mut kept, at_start)?;
+                    finish(&mut stack, &mut items, &mut root, el, own, split, cb, &mut kept, at_start)?;
                 }
             }
             Event::Text(t) => {
@@ -351,8 +492,9 @@ pub fn parse_streaming(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Res
     }
     // Unclosed elements (truncated part): close them so we keep what we have.
     while let Some(el) = stack.pop() {
+        let own = items.pop().flatten();
         let at_start = kept_at_start.pop();
-        finish(&mut stack, &mut root, el, split, cb, &mut kept, at_start)?;
+        finish(&mut stack, &mut items, &mut root, el, own, split, cb, &mut kept, at_start)?;
     }
     root.ok_or_else(|| IoError::Xml("no root element".into()))
 }
