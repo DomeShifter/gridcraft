@@ -146,6 +146,14 @@ pub fn read_xlsx_with<'a>(bytes: &[u8], opts: impl Into<ReadOptions<'a>>) -> Res
     read::read_xlsx(bytes, opts.into())
 }
 
+/// [`read_xlsx_with`] with every worksheet cell read as a full XML element: the reader before
+/// the fast path for plain formatting-only cells `<c r="A1" s="3"/>` (StarSheets 0138). Only for
+/// differential tests that prove both paths give the same workbook and warnings.
+#[doc(hidden)]
+pub fn read_xlsx_reference<'a>(bytes: &[u8], opts: impl Into<ReadOptions<'a>>) -> Result<(Workbook, ReadReport), IoError> {
+    read::read_xlsx_mode(bytes, opts.into(), false)
+}
+
 /// The part of a zip package that declares more than [`MAX_PART`] unpacked bytes, with that size:
 /// what an [`IoError::TooLarge`] from reading the package is about when one part is too large.
 pub fn oversized_part(bytes: &[u8]) -> Option<(String, u64)> {

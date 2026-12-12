@@ -18,7 +18,7 @@ use crate::package::Rel;
 use crate::read::Ctx;
 use crate::styles::read_color;
 use crate::tables::{col_width_to_px, paper_name, pt_to_px};
-use crate::xml::{self, El};
+use crate::xml::{self, CellSrc, El, RowItem};
 
 mod parts;
 mod rules;
@@ -217,8 +217,9 @@ pub fn read_sheet(cx: &mut Ctx<'_>, part: &str, name: &str) -> Result<(Sheet, cr
     let rels = cx.pkg.rels(part)?;
     let mut sheet = Sheet::new(name);
     let mut st = RowState::default();
-    let res = xml::parse_streaming(&bytes, &["row"], &mut |row| {
-        read_row(cx, &mut sheet, &mut st, &row);
+    let bare = cx.bare_cells;
+    let res = xml::parse_rows(&bytes, bare, &mut |row, items| {
+        read_row(cx, &mut sheet, &mut st, &row, items);
         Ok(())
     });
     let root = match res {
@@ -523,7 +524,7 @@ fn read_cols(cx: &Ctx<'_>, e: &El, sheet: &mut Sheet, remaining: &mut u64) -> Re
     Ok(())
 }
 
-fn read_row(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, row: &El) {
+fn read_row(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, row: &El, items: Option<&[RowItem]>) {
     st.rows += 1;
     let r = match row.attr_u32("r") {
         Some(r) if r >= 1 => r - 1,
@@ -558,27 +559,50 @@ fn read_row(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, row: &El) {
         sheet.rows.insert(r, info);
     }
     let mut next_col = 0u32;
-    for c in row.kids("c") {
-        let pos = match c.attr("r") {
-            Some(a) => match CellRef::parse(a.trim()) {
-                Some(p) => p,
-                None => {
-                    st.dropped += 1;
-                    continue;
+    match items {
+        // The row's children in document order: plain formatting-only cells as `BareCell`s,
+        // everything else as the elements the full path reads.
+        Some(items) => {
+            for item in items {
+                match item {
+                    RowItem::Bare(c) => place_cell(cx, sheet, st, c, r, &mut next_col),
+                    RowItem::Kid(i) => {
+                        if let Some(c) = row.children.get(*i as usize).filter(|c| c.name == "c") {
+                            place_cell(cx, sheet, st, c, r, &mut next_col);
+                        }
+                    }
                 }
-            },
-            None => CellRef::new(r, next_col),
-        };
-        if pos.col >= MAX_COLS || pos.row >= MAX_ROWS {
-            st.dropped += 1;
-            continue;
+            }
         }
-        next_col = pos.col + 1;
-        read_cell(cx, sheet, st, c, pos);
+        None => {
+            for c in row.kids("c") {
+                place_cell(cx, sheet, st, c, r, &mut next_col);
+            }
+        }
     }
 }
 
-fn read_cell(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &El, pos: CellRef) {
+/// Where a row's cell goes (its `r`, or the column after the previous cell), then the cell.
+fn place_cell<C: CellSrc + ?Sized>(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &C, r: u32, next_col: &mut u32) {
+    let pos = match c.attr("r") {
+        Some(a) => match CellRef::parse(a.trim()) {
+            Some(p) => p,
+            None => {
+                st.dropped += 1;
+                return;
+            }
+        },
+        None => CellRef::new(r, *next_col),
+    };
+    if pos.col >= MAX_COLS || pos.row >= MAX_ROWS {
+        st.dropped += 1;
+        return;
+    }
+    *next_col = pos.col + 1;
+    read_cell(cx, sheet, st, c, pos);
+}
+
+fn read_cell<C: CellSrc + ?Sized>(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &C, pos: CellRef) {
     let style = cx.style(c.attr_u32("s"));
     let v = c.child("v").map(|v| v.text.as_str());
     let value = match c.attr("t").unwrap_or("n") {
