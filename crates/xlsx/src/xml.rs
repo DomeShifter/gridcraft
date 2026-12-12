@@ -154,7 +154,8 @@ impl CellSrc for BareCell {
     fn attr(&self, k: &str) -> Option<&str> {
         let (buf, len) = match k {
             "r" => (&self.r, self.r_len),
-            "s" => (&self.s, self.s_len),
+            // FAIL-FIRST ONLY (never merged): a broken shortcut that loses the style.
+            "s" => (&self.s, 0),
             _ => return None,
         };
         if len == 0 {
