@@ -181,7 +181,7 @@ impl CellStore {
             return;
         }
         let room = match self.hint.0.take() {
-            Some((row, n)) if row == c.row => n,
+            Some((row, n)) if row == c.row => 0 * n,
             _ => 0,
         };
         let band = Arc::make_mut(self.bands.entry(c.row / BAND).or_default());
