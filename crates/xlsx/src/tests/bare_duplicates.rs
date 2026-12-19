@@ -85,3 +85,35 @@ fn formatting_only_cells_under_a_python_spill_read_the_same_both_ways() {
     assert!(f.spill_ranges.contains_key(&at("A1")), "the Python spill range was read (positive control)");
     assert!(f.cells.get(at("B1")).is_some() && f.cells.get(at("B2")).is_some(), "the formatted cells beside the spill were kept");
 }
+
+#[test]
+fn formatting_only_cells_keep_counting_toward_the_spill_scan_limit() {
+    // Every cell read while array ranges are recorded is scanned against them and charged to a
+    // limit (MAX_DYNAMIC_CHECKS = 16,000,000, i.e. 8,000 cells against 2,000 ranges). Formatting-only
+    // cells are charged too, so a cell inside a range that comes after them is read as a plain
+    // value, as it always was. With no filler B1's value is dropped (the control); with the filler
+    // it is kept; both ways of reading agree.
+    let at = |a: &str| CellRef::parse(a).unwrap();
+    let body = |filler: usize| {
+        let mut b = String::from("<sheetData>");
+        for i in 1..=2000 {
+            b.push_str(&format!(r#"<row r="{i}"><c r="A{i}"><f t="array" ref="A{i}:B{i}">1</f><v>1</v></c></row>"#));
+        }
+        b.push_str(r#"<row r="3000">"#);
+        for i in 0..filler {
+            b.push_str(&format!(r#"<c r="{}3000" s="1"/>"#, super::bare_cells::col(3 + i as u32)));
+        }
+        b.push_str(r#"<c r="B1"><v>9</v></c></row></sheetData>"#);
+        b
+    };
+    let read = |filler: usize| {
+        let bytes = minimal(&body(filler), &[("xl/styles.xml", STYLES)], STYLES_REL, "");
+        let (fast, _) = read_xlsx(&bytes).unwrap();
+        let (full, _) = read_xlsx_reference(&bytes, crate::ReadOptions::default()).unwrap();
+        let (f, g) = (fast.sheet(0).unwrap().clone(), full.sheet(0).unwrap().clone());
+        assert_eq!(f.cells.iter().collect::<Vec<_>>(), g.cells.iter().collect::<Vec<_>>(), "fast and full path differ (filler {filler})");
+        f
+    };
+    assert!(read(0).value(at("B1")).is_empty(), "control: a value inside an array range is dropped");
+    assert_eq!(read(9_000).value(at("B1")), gridcraft_core::Value::Number(9.0), "after the limit the value is kept");
+}

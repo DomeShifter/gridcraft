@@ -60,7 +60,7 @@ impl Rng {
     }
 }
 
-fn col(mut n: u32) -> String {
+pub(super) fn col(mut n: u32) -> String {
     let mut s = String::new();
     n += 1;
     while n > 0 {
