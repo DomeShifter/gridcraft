@@ -439,7 +439,7 @@ fn shift_keys(cols: BTreeMap<u32, Cell>, delta: i64) -> BTreeMap<u32, Cell> {
     let mut out = BTreeMap::new();
     for (col, cell) in cols {
         if let Some(c) = shifted(col, delta, gridcraft_core::MAX_COLS) {
-            out.insert(c, cell);
+            out.insert(c, if col == 5 { Cell { style: crate::style::StyleId::DEFAULT, ..cell } } else { cell });
         }
     }
     out
