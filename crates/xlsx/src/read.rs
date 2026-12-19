@@ -49,6 +49,10 @@ pub struct Ctx<'a> {
     /// Worksheet rows read plain formatting-only cells without building an element each
     /// ([`crate::xml::BareCell`]); off only for [`crate::read_xlsx_reference`].
     pub bare_cells: bool,
+    /// One list serves every streamed row in turn and each row's cell list is made at the size
+    /// of its stored cells (StarSheets 0142); off only for [`crate::read_xlsx_fresh_rows`], the
+    /// reader that makes a fresh list for every row, so tests can compare both.
+    pub reuse_rows: bool,
 }
 
 impl Ctx<'_> {
@@ -250,11 +254,12 @@ fn selected_workbook_view(workbook: &El) -> Option<&El> {
 }
 
 pub fn read_xlsx<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>) -> Result<(Workbook, ReadReport), IoError> {
-    read_xlsx_mode(bytes, opts, true)
+    read_xlsx_mode(bytes, opts, true, true)
 }
 
-/// [`read_xlsx`], with or without the fast path for plain formatting-only cells.
-pub fn read_xlsx_mode<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>, bare_cells: bool) -> Result<(Workbook, ReadReport), IoError> {
+/// [`read_xlsx`], with or without the fast path for plain formatting-only cells, and with or
+/// without row reuse (see [`Ctx::reuse_rows`]).
+pub fn read_xlsx_mode<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>, bare_cells: bool, reuse_rows: bool) -> Result<(Workbook, ReadReport), IoError> {
     let functions = opts.functions;
     let known_function = opts.known_function;
     let pkg = Package::open(bytes)?;
@@ -278,6 +283,7 @@ pub fn read_xlsx_mode<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>, bare_ce
         known_function,
         python: Default::default(),
         bare_cells,
+        reuse_rows,
     };
     let root_rels = cx.pkg.rels("")?;
     let wb_part = find_rel(&root_rels, "officeDocument").map(|r| r.target.clone()).unwrap_or_else(|| "xl/workbook.xml".into());

@@ -217,8 +217,8 @@ pub fn read_sheet(cx: &mut Ctx<'_>, part: &str, name: &str) -> Result<(Sheet, cr
     let rels = cx.pkg.rels(part)?;
     let mut sheet = Sheet::new(name);
     let mut st = RowState::default();
-    let bare = cx.bare_cells;
-    let res = xml::parse_rows(&bytes, bare, &mut |row, items| {
+    let (bare, reuse) = (cx.bare_cells, cx.reuse_rows);
+    let res = xml::parse_rows(&bytes, bare, reuse, &mut |row, items| {
         read_row(cx, &mut sheet, &mut st, &row, items);
         Ok(())
     });
@@ -564,7 +564,7 @@ fn read_row(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, row: &El, it
         // everything else as the elements the full path reads.
         Some(items) => {
             // Room for the row's cells at once (a hint only: no row exists until a cell is stored).
-            sheet.cells.row_size_hint(r, items.len());
+            size_hint(cx, sheet, r, items.len());
             for item in items {
                 match item {
                     RowItem::Bare(c) => place_cell(cx, sheet, st, c, r, &mut next_col),
@@ -577,12 +577,28 @@ fn read_row(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, row: &El, it
             }
         }
         None => {
-            sheet.cells.row_size_hint(r, row.children.len());
+            size_hint(cx, sheet, r, row.children.len());
             for c in row.kids("c") {
                 place_cell(cx, sheet, st, c, r, &mut next_col);
             }
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Every room hint `(row, cells)` the reader gave on this thread, for the hint tests.
+    pub(crate) static HINTS: std::cell::RefCell<Vec<(u32, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Tells the cell store how many cells row `r` will get (not with [`crate::read_xlsx_fresh_rows`]).
+fn size_hint(cx: &Ctx<'_>, sheet: &mut Sheet, r: u32, cells: usize) {
+    if !cx.reuse_rows {
+        return;
+    }
+    #[cfg(test)]
+    HINTS.with(|h| h.borrow_mut().push((r, cells)));
+    sheet.cells.row_size_hint(r, cells);
 }
 
 /// Where a row's cell goes (its `r`, or the column after the previous cell), then the cell.

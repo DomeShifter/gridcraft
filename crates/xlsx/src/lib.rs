@@ -151,7 +151,15 @@ pub fn read_xlsx_with<'a>(bytes: &[u8], opts: impl Into<ReadOptions<'a>>) -> Res
 /// differential tests that prove both paths give the same workbook and warnings.
 #[doc(hidden)]
 pub fn read_xlsx_reference<'a>(bytes: &[u8], opts: impl Into<ReadOptions<'a>>) -> Result<(Workbook, ReadReport), IoError> {
-    read::read_xlsx_mode(bytes, opts.into(), false)
+    read::read_xlsx_mode(bytes, opts.into(), false, true)
+}
+
+/// [`read_xlsx_with`] with a fresh list for every worksheet row and no room hint for the cell
+/// store: the reader before row reuse (StarSheets 0142). Only for differential tests that prove
+/// both give the same workbook and warnings.
+#[doc(hidden)]
+pub fn read_xlsx_fresh_rows<'a>(bytes: &[u8], opts: impl Into<ReadOptions<'a>>) -> Result<(Workbook, ReadReport), IoError> {
+    read::read_xlsx_mode(bytes, opts.into(), true, false)
 }
 
 /// The part of a zip package that declares more than [`MAX_PART`] unpacked bytes, with that size:

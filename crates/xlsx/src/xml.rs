@@ -343,21 +343,22 @@ pub fn first_start(xml: &[u8], local_name: &str) -> Option<El> {
 /// tree. Deeper elements of the same name (the `xdr:row` of a form control's anchor) stay in the
 /// tree.
 pub fn parse_streaming(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Result<(), IoError>) -> Result<El, IoError> {
-    parse_inner(xml, split, false, &mut |el, _| cb(el))
+    parse_inner(xml, split, false, true, &mut |el, _| cb(el))
 }
 
 /// [`parse_streaming`] of a worksheet, handing out each `row`. With `bare`, a row's plain
 /// formatting-only cells come as [`BareCell`]s and the row's children in document order as the
 /// second argument ([`RowItem`]); without it (and for an element that is not a streamed row) the
 /// second argument is `None` and every cell is in `children`, as [`parse_streaming`] gives it.
-/// Either way each cell counts once towards [`MAX_XML_NODES`].
-pub fn parse_rows(xml: &[u8], bare: bool, cb: &mut dyn FnMut(El, Option<&[RowItem]>) -> Result<(), IoError>) -> Result<El, IoError> {
-    parse_inner(xml, &["row"], bare, cb)
+/// Either way each cell counts once towards [`MAX_XML_NODES`]. With `reuse`, one list serves
+/// every row in turn (cleared, not freed); without it each row gets a fresh list (tests only).
+pub fn parse_rows(xml: &[u8], bare: bool, reuse: bool, cb: &mut dyn FnMut(El, Option<&[RowItem]>) -> Result<(), IoError>) -> Result<El, IoError> {
+    parse_inner(xml, &["row"], bare, reuse, cb)
 }
 
 type RowCb<'c> = dyn FnMut(El, Option<&[RowItem]>) -> Result<(), IoError> + 'c;
 
-fn parse_inner(xml: &[u8], split: &[&str], bare: bool, cb: &mut RowCb<'_>) -> Result<El, IoError> {
+fn parse_inner(xml: &[u8], split: &[&str], bare: bool, reuse: bool, cb: &mut RowCb<'_>) -> Result<El, IoError> {
     let data = to_utf8(xml);
     let mut reader = Reader::from_reader(data.as_ref());
     {
@@ -456,7 +457,9 @@ fn parse_inner(xml: &[u8], split: &[&str], bare: bool, cb: &mut RowCb<'_>) -> Re
                     let own = items.pop().flatten();
                     let at_start = kept_at_start.pop();
                     finish(&mut stack, &mut items, &mut root, el, own.as_deref(), split, cb, &mut kept, at_start)?;
-                    if let Some(mut list) = own {
+                    if let Some(mut list) = own
+                        && reuse
+                    {
                         list.clear();
                         spare = list;
                     }
