@@ -15,6 +15,8 @@ pub mod preserved;
 pub mod python;
 pub mod sheet;
 pub mod store;
+#[cfg(test)]
+mod store_reference_tests;
 pub mod style;
 pub mod workbook;
 
