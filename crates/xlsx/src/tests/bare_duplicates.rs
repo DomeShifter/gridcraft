@@ -65,3 +65,34 @@ fn a_bare_cell_after_a_valued_one_replaces_it_and_a_valued_one_after_a_bare_one_
     assert!(s.value(CellRef::parse("A1").unwrap()).is_empty());
     assert_eq!(s.value(CellRef::parse("B1").unwrap()), gridcraft_core::Value::Number(7.0));
 }
+
+#[test]
+fn formatting_only_cells_under_a_python_spill_read_the_same_both_ways() {
+    // A Python cell whose result spills down column A, with formatted empty cells inside the
+    // spill range: while a spill range is recorded the reader leaves those cells to the full
+    // path, which records the spill range of the Python anchor. Both ways give the same sheet.
+    use gridcraft_core::RangeRef;
+    use gridcraft_model::{Cell, Workbook};
+    let mut wb = Workbook::new();
+    let money = wb.styles.derive(StyleId::default(), |s| s.font.bold = true);
+    let sh = wb.sheet_mut(0).unwrap();
+    let at = |a: &str| CellRef::parse(a).unwrap();
+    let mut anchor = Cell::value(gridcraft_core::Value::Number(1.0));
+    anchor.py = Some(std::sync::Arc::new(gridcraft_model::python::PyCode::new("[1, 2, 3, 4]")));
+    sh.cells.set(at("A1"), anchor);
+    sh.spill_ranges.insert(at("A1"), RangeRef::parse("A1:A4").unwrap());
+    sh.spill.insert(at("A2"), gridcraft_core::Value::Number(2.0));
+    for a in ["A3", "A4", "B1", "B2", "B3"] {
+        sh.cells.set(at(a), Cell { style: money, ..Cell::default() });
+    }
+    let bytes = crate::write_xlsx(&wb).unwrap();
+    let (fast, _) = read_xlsx(&bytes).unwrap();
+    let (full, _) = read_xlsx_reference(&bytes, crate::ReadOptions::default()).unwrap();
+    let (f, g) = (fast.sheet(0).unwrap(), full.sheet(0).unwrap());
+    assert_eq!(f.cells.iter().collect::<Vec<_>>(), g.cells.iter().collect::<Vec<_>>());
+    assert_eq!(f.spill_ranges, g.spill_ranges);
+    assert_eq!(f.spill, g.spill);
+    assert!(f.spill_ranges.contains_key(&at("A1")), "the Python spill range was read (positive control)");
+    assert!(f.cells.get(at("A1")).is_some_and(|c| c.py.is_some()), "the Python cell was read");
+    assert_eq!(f.cells.iter().count(), 6, "A1, A3, A4, B1, B2, B3 (A2 holds only a spilled value)");
+}
