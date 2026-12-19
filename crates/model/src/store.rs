@@ -157,7 +157,7 @@ impl CellStore {
     /// step by step. Only a hint: it creates no row, changes no cell, and is dropped by the next
     /// `set` that stores a cell (a blank cell, which is not stored, leaves it for the next one).
     pub fn row_size_hint(&mut self, row: u32, cells: usize) {
-        self.hint = RowHint(Some((row, cells.min(MAX_HINT))));
+        self.hint = RowHint(Some((row, cells.min(MAX_HINT)))); Arc::make_mut(self.bands.entry(row / BAND).or_default()).rows.entry(row).or_default();
     }
     #[cfg(test)]
     pub(crate) fn row_capacity(&self, c: CellRef) -> Option<usize> {
