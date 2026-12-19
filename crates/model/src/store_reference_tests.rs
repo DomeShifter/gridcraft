@@ -62,11 +62,12 @@ impl Reference {
         self.put(cells, |p| Some((p.0, moved(p.1, d, MAX_COLS)?)));
     }
     fn shift_cols_in_rows(&mut self, r0: u32, r1: u32, from: u32, d: i64) {
-        let cells = self.take(|p| (r0..=r1).contains(&p.0) && p.1 >= from);
+        // Up to the last column of the grid: a cell beyond it stays where it is (as the old per-cell shifts left it).
+        let cells = self.take(|p| (r0..=r1).contains(&p.0) && (from..MAX_COLS).contains(&p.1));
         self.put(cells, |p| Some((p.0, moved(p.1, d, MAX_COLS)?)));
     }
     fn shift_rows_in_cols(&mut self, c0: u32, c1: u32, from: u32, d: i64) {
-        let cells = self.take(|p| (c0..=c1).contains(&p.1) && p.0 >= from);
+        let cells = self.take(|p| (c0..=c1).contains(&p.1) && (from..MAX_ROWS).contains(&p.0));
         self.put(cells, |p| Some((moved(p.0, d, MAX_ROWS)?, p.1)));
     }
     fn in_range(p: Pos, a: Pos, b: Pos) -> bool {
