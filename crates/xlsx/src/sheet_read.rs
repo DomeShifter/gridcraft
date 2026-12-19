@@ -569,7 +569,7 @@ fn read_row(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, row: &El, it
                 let stored = items
                     .iter()
                     .filter(|i| match i {
-                        RowItem::Bare(c) => cx.style(c.attr_u32("s")) != StyleId::DEFAULT,
+                        RowItem::Bare(_c) => true,
                         RowItem::Kid(k) => row.children.get(*k as usize).is_some_and(|c| may_store(cx, c)),
                     })
                     .count();
