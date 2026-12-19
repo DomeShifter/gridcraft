@@ -1,7 +1,8 @@
 //! Copy-on-write sparse cell storage.
 //!
 //! Cells live in bands of 64 rows, each band behind an `Arc`. Cloning a store (an undo snapshot)
-//! copies only the band pointers; editing a cell copies just its band.
+//! copies only the band pointers; editing a cell copies just its band. Inside a band each row is
+//! a list of its cells sorted by column.
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -22,7 +23,99 @@ fn has_value(cell: &Cell) -> bool {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Band {
     /// row → (col → cell)
-    rows: BTreeMap<u32, BTreeMap<u32, Cell>>,
+    rows: BTreeMap<u32, Row>,
+}
+
+/// The cells of one row as a list sorted by column, each column at most once. Cheaper than a
+/// tree map per row (no node per few cells; reading a file in order only pushes). Saved and
+/// read back as a map `col → cell`, exactly like the tree map it replaced, so the JSON is the same.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Row(Vec<(u32, Cell)>);
+
+impl Row {
+    fn find(&self, col: u32) -> Result<usize, usize> {
+        self.0.binary_search_by_key(&col, |(c, _)| *c)
+    }
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    fn get(&self, col: u32) -> Option<&Cell> {
+        self.find(col).ok().map(|i| &self.0[i].1)
+    }
+    fn get_mut(&mut self, col: u32) -> Option<&mut Cell> {
+        self.find(col).ok().map(|i| &mut self.0[i].1)
+    }
+    fn contains_key(&self, col: u32) -> bool {
+        self.find(col).is_ok()
+    }
+    /// Stores `cell` at `col`, returning the cell it replaced.
+    fn insert(&mut self, col: u32, cell: Cell) -> Option<Cell> {
+        if self.0.last().is_none_or(|(c, _)| *c < col) {
+            self.0.push((col, cell));
+            return None;
+        }
+        match self.find(col) {
+            Ok(i) => Some(std::mem::replace(&mut self.0[i].1, cell)),
+            Err(i) => {
+                self.0.insert(i, (col, cell));
+                None
+            }
+        }
+    }
+    fn remove(&mut self, col: u32) -> Option<Cell> {
+        self.find(col).ok().map(|i| self.0.remove(i).1)
+    }
+    /// List positions of the columns in `c0..=c1`.
+    fn span(&self, c0: u32, c1: u32) -> std::ops::Range<usize> {
+        let a = self.0.partition_point(|(c, _)| *c < c0);
+        let b = self.0.partition_point(|(c, _)| *c <= c1).max(a);
+        a..b
+    }
+    fn iter(&self) -> impl DoubleEndedIterator<Item = (&u32, &Cell)> + '_ {
+        self.0.iter().map(|(c, x)| (c, x))
+    }
+    fn range(&self, c0: u32, c1: u32) -> impl DoubleEndedIterator<Item = (&u32, &Cell)> + '_ {
+        self.0[self.span(c0, c1)].iter().map(|(c, x)| (c, x))
+    }
+    /// Removes and returns the cells in `c0..=c1`.
+    fn take_cols(&mut self, c0: u32, c1: u32) -> Row {
+        let span = self.span(c0, c1);
+        if span.end == self.0.len() {
+            return Row(self.0.split_off(span.start));
+        }
+        Row(self.0.drain(span).collect())
+    }
+}
+
+impl Serialize for Row {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_map(self.iter())
+    }
+}
+
+impl<'de> Deserialize<'de> for Row {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Visit;
+        impl<'de> serde::de::Visitor<'de> for Visit {
+            type Value = Row;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a map of column to cell")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Row, A::Error> {
+                let mut row = Row::default();
+                // `insert` keeps the list sorted; a column listed twice keeps the later cell, as
+                // the tree map did.
+                while let Some((col, cell)) = map.next_entry::<u32, Cell>()? {
+                    row.insert(col, cell);
+                }
+                Ok(row)
+            }
+        }
+        d.deserialize_map(Visit)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -42,15 +135,15 @@ impl CellStore {
         self.len == 0
     }
     pub fn get(&self, c: CellRef) -> Option<&Cell> {
-        self.bands.get(&(c.row / BAND))?.rows.get(&c.row)?.get(&c.col)
+        self.bands.get(&(c.row / BAND))?.rows.get(&c.row)?.get(c.col)
     }
     /// Mutable access (copies the band if shared).
     pub fn get_mut(&mut self, c: CellRef) -> Option<&mut Cell> {
         let band = self.bands.get_mut(&(c.row / BAND))?;
-        if !band.rows.get(&c.row).is_some_and(|r| r.contains_key(&c.col)) {
+        if !band.rows.get(&c.row).is_some_and(|r| r.contains_key(c.col)) {
             return None;
         }
-        Arc::make_mut(band).rows.get_mut(&c.row)?.get_mut(&c.col)
+        Arc::make_mut(band).rows.get_mut(&c.row)?.get_mut(c.col)
     }
     /// Stores a cell; a default (empty, unstyled) cell is removed instead.
     pub fn set(&mut self, c: CellRef, cell: Cell) {
@@ -88,12 +181,12 @@ impl CellStore {
     pub fn remove(&mut self, c: CellRef) -> Option<Cell> {
         let key = c.row / BAND;
         let band = self.bands.get_mut(&key)?;
-        if !band.rows.get(&c.row).is_some_and(|r| r.contains_key(&c.col)) {
+        if !band.rows.get(&c.row).is_some_and(|r| r.contains_key(c.col)) {
             return None;
         }
         let b = Arc::make_mut(band);
         let row = b.rows.get_mut(&c.row)?;
-        let old = row.remove(&c.col);
+        let old = row.remove(c.col);
         if row.is_empty() {
             b.rows.remove(&c.row);
         }
@@ -111,7 +204,7 @@ impl CellStore {
         self.bands.range(b0..=b1).flat_map(move |(_, band)| {
             band.rows
                 .range(r.start.row..=r.end.row)
-                .flat_map(move |(row, cols)| cols.range(r.start.col..=r.end.col).map(move |(col, cell)| (CellRef::new(*row, *col), cell)))
+                .flat_map(move |(row, cols)| cols.range(r.start.col, r.end.col).map(move |(col, cell)| (CellRef::new(*row, *col), cell)))
         })
     }
     pub fn iter(&self) -> impl Iterator<Item = (CellRef, &Cell)> + '_ {
@@ -121,7 +214,7 @@ impl CellStore {
     }
     /// Cells of one row in `c0..=c1`.
     pub fn row(&self, row: u32, c0: u32, c1: u32) -> impl Iterator<Item = (u32, &Cell)> + '_ {
-        self.bands.get(&(row / BAND)).and_then(|b| b.rows.get(&row)).into_iter().flat_map(move |cols| cols.range(c0..=c1).map(|(c, cell)| (*c, cell)))
+        self.bands.get(&(row / BAND)).and_then(|b| b.rows.get(&row)).into_iter().flat_map(move |cols| cols.range(c0, c1).map(|(c, cell)| (*c, cell)))
     }
     /// Smallest range containing every stored cell, `None` when empty.
     pub fn used_range(&self) -> Option<RangeRef> {
@@ -133,7 +226,7 @@ impl CellStore {
         let mut c1 = 0;
         for band in self.bands.values() {
             for cols in band.rows.values() {
-                if let (Some(a), Some(b)) = (cols.keys().next(), cols.keys().next_back()) {
+                if let (Some((a, _)), Some((b, _))) = (cols.0.first(), cols.0.last()) {
                     c0 = c0.min(*a);
                     c1 = c1.max(*b);
                 }
@@ -172,7 +265,7 @@ impl CellStore {
             let band_hi = ((band_key + 1) * BAND - 1).min(cap);
             let mut advanced = false;
             for (r, cols) in band.rows.range(expect..=band_hi) {
-                if *r != expect || cols.get(&from.col).is_none_or(|c| c.value.is_empty()) {
+                if *r != expect || cols.get(from.col).is_none_or(|c| c.value.is_empty()) {
                     return last;
                 }
                 last = Some(expect);
@@ -203,15 +296,15 @@ impl CellStore {
             }
             let (a, b) = (a.map_or(&empty, |x| x), b.map_or(&empty, |x| x));
             for (row, cols) in &a.rows {
-                for (col, cell) in cols {
-                    if b.rows.get(row).and_then(|r| r.get(col)) != Some(cell) {
+                for (col, cell) in cols.iter() {
+                    if b.rows.get(row).and_then(|r| r.get(*col)) != Some(cell) {
                         out.push(CellRef::new(*row, *col));
                     }
                 }
             }
             for (row, cols) in &b.rows {
-                for col in cols.keys() {
-                    if !a.rows.get(row).is_some_and(|r| r.contains_key(col)) {
+                for (col, _) in cols.iter() {
+                    if !a.rows.get(row).is_some_and(|r| r.contains_key(*col)) {
                         out.push(CellRef::new(*row, *col));
                     }
                 }
@@ -235,11 +328,13 @@ impl CellStore {
             bytes = bytes.saturating_add(size_of::<Band>());
             for (row, cols) in &band.rows {
                 bytes = bytes.saturating_add(size_of::<u32>() + 3 * size_of::<usize>());
-                for (col, cell) in cols {
+                for (col, cell) in cols.iter() {
                     // Cells and BTreeMap nodes are duplicated with a cloned band even when
-                    // their formula/value Arcs are still shared with the next snapshot.
+                    // their formula/value Arcs are still shared with the next snapshot. (Row
+                    // lists need less than this per cell; the old figure is kept so the Undo
+                    // limit stays where it was.)
                     bytes = bytes.saturating_add(size_of::<u32>() + size_of::<Cell>() + 3 * size_of::<usize>());
-                    let next_cell = next.and_then(|b| b.rows.get(row)).and_then(|r| r.get(col));
+                    let next_cell = next.and_then(|b| b.rows.get(row)).and_then(|r| r.get(*col));
                     if let Some(formula) = &cell.formula
                         && !next_cell.and_then(|c| c.formula.as_ref()).is_some_and(|f| Arc::ptr_eq(f, formula))
                     {
@@ -277,7 +372,7 @@ impl CellStore {
             return keys.into_iter().filter_map(|c| self.remove(c).map(|cell| (c, cell))).collect();
         }
         let rows = self.take_rows(r.start.row..=r.end.row, r.start.col..=r.end.col);
-        rows.into_iter().flat_map(|(row, cols)| cols.into_iter().map(move |(col, cell)| (CellRef::new(row, col), cell))).collect()
+        rows.into_iter().flat_map(|(row, cols)| cols.0.into_iter().map(move |(col, cell)| (CellRef::new(row, col), cell))).collect()
     }
     /// Rows strictly greater than or equal to `from` moved by `delta` (positive = down). Rows that
     /// would land before `from`... callers delete the vacated block first.
@@ -310,7 +405,7 @@ impl CellStore {
     /// Removes the cells in `rows` x `cols` and returns them grouped by row, in row order. Moves
     /// whole column maps (or the split-off part of one) instead of removing cell by cell, and only
     /// copies bands that hold a cell in the block, so snapshots keep sharing the others.
-    fn take_rows(&mut self, rows: RangeInclusive<u32>, cols: RangeInclusive<u32>) -> Vec<(u32, BTreeMap<u32, Cell>)> {
+    fn take_rows(&mut self, rows: RangeInclusive<u32>, cols: RangeInclusive<u32>) -> Vec<(u32, Row)> {
         let (r0, r1, c0, c1) = (*rows.start(), *rows.end(), *cols.start(), *cols.end());
         let mut out = Vec::new();
         if r0 > r1 || c0 > c1 {
@@ -320,7 +415,7 @@ impl CellStore {
         let keys: Vec<u32> = self
             .bands
             .range(r0 / BAND..=r1 / BAND)
-            .filter(|(_, band)| band.rows.range(r0..=r1).any(|(_, row)| row.range(c0..=c1).next().is_some()))
+            .filter(|(_, band)| band.rows.range(r0..=r1).any(|(_, row)| row.range(c0, c1).next().is_some()))
             .map(|(k, _)| *k)
             .collect();
         for key in keys {
@@ -344,15 +439,8 @@ impl CellStore {
             for (row, mut kept) in block {
                 let taken = if whole_rows {
                     std::mem::take(&mut kept)
-                } else if c1.checked_add(1).is_none_or(|next| kept.range(next..).next().is_none()) {
-                    // Nothing right of the block: one split.
-                    kept.split_off(&c0)
                 } else {
-                    let mut taken = BTreeMap::new();
-                    for (col, cell) in kept.extract_if(c0..=c1, |_, _| true) {
-                        taken.insert(col, cell);
-                    }
-                    taken
+                    kept.take_cols(c0, c1)
                 };
                 if !kept.is_empty() {
                     band.rows.insert(row, kept);
@@ -372,7 +460,7 @@ impl CellStore {
     /// Stores rows of cells (each row at most once) the way `set` stores each cell: a cell
     /// replaces what is there, and a blank cell clears its destination instead of being stored.
     /// A row with nothing stored yet takes the whole map. Rows in order share one band lookup.
-    fn put_rows(&mut self, rows: impl Iterator<Item = (u32, BTreeMap<u32, Cell>)>) {
+    fn put_rows(&mut self, rows: impl Iterator<Item = (u32, Row)>) {
         let mut rows = rows.peekable();
         let mut group = Vec::new();
         while let Some((first, cols)) = rows.next() {
@@ -386,7 +474,7 @@ impl CellStore {
             let existing = self.bands.get(&key);
             let writes = group.iter().any(|(row, cols)| {
                 let dest = existing.and_then(|band| band.rows.get(row));
-                cols.iter().any(|(col, cell)| !cell.is_blank() || dest.is_some_and(|d| d.contains_key(col)))
+                cols.iter().any(|(col, cell)| !cell.is_blank() || dest.is_some_and(|d| d.contains_key(*col)))
             });
             if !writes {
                 continue;
@@ -395,8 +483,8 @@ impl CellStore {
             for (row, mut cols) in group.drain(..) {
                 match band.rows.entry(row) {
                     Entry::Vacant(slot) => {
-                        if cols.values().any(Cell::is_blank) {
-                            cols.retain(|_, cell| !cell.is_blank());
+                        if cols.0.iter().any(|(_, cell)| cell.is_blank()) {
+                            cols.0.retain(|(_, cell)| !cell.is_blank());
                         }
                         if !cols.is_empty() {
                             self.len += cols.len();
@@ -405,9 +493,9 @@ impl CellStore {
                     }
                     Entry::Occupied(mut slot) => {
                         let dest = slot.get_mut();
-                        for (col, cell) in cols {
+                        for (col, cell) in cols.0 {
                             if cell.is_blank() {
-                                if dest.remove(&col).is_some() {
+                                if dest.remove(col).is_some() {
                                     self.len -= 1;
                                 }
                             } else if dest.insert(col, cell).is_none() {
@@ -435,9 +523,9 @@ fn shifted(at: u32, delta: i64, limit: u32) -> Option<u32> {
 
 /// The cells of one row with their columns moved by `delta`; cells that would leave the sheet are
 /// dropped.
-fn shift_keys(cols: BTreeMap<u32, Cell>, delta: i64) -> BTreeMap<u32, Cell> {
-    let mut out = BTreeMap::new();
-    for (col, cell) in cols {
+fn shift_keys(cols: Row, delta: i64) -> Row {
+    let mut out = Row(Vec::with_capacity(cols.len()));
+    for (col, cell) in cols.0 {
         if let Some(c) = shifted(col, delta, gridcraft_core::MAX_COLS) {
             out.insert(c, cell);
         }

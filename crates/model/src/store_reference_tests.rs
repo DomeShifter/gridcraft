@@ -409,3 +409,29 @@ const GOLDEN: &str = concat!(
     r#""2":{"value":{"t":"Empty"},"formula":null,"style":2}}}},"#,
     r#""1":{"rows":{"70":{"0":{"value":{"t":"Number","v":5.0},"formula":null,"style":0}}}}},"len":3}"#
 );
+
+/// Slice 2b-2: a row read from JSON whose columns come out of order, or name one column twice,
+/// reads back as the tree map it used to be read into did: sorted, the later cell wins, and the
+/// store writes it back in column order.
+#[test]
+fn json_row_with_unsorted_or_repeated_columns_reads_like_a_map() {
+    let cell = |s: u32| format!(r#"{{"value":{{"t":"Empty"}},"formula":null,"style":{s}}}"#);
+    let row = format!(r#"{{"9":{},"2":{},"9":{},"0":{}}}"#, cell(1), cell(2), cell(3), cell(4));
+    let json = format!(r#"{{"bands":{{"0":{{"rows":{{"3":{row}}}}}}},"len":3}}"#);
+    let map: BTreeMap<u32, Cell> = serde_json::from_str(&row).unwrap();
+    let mut s: CellStore = serde_json::from_str(&json).unwrap();
+    // As read (before `rebuild`) and after it: the same sorted row.
+    for pass in 0..2 {
+        let got: Vec<(u32, Cell)> = s.iter().map(|(p, c)| (p.col, c.clone())).collect();
+        let want: Vec<(u32, Cell)> = map.clone().into_iter().collect();
+        assert_eq!(got.len(), 3, "pass {pass}: three columns compared");
+        assert_eq!(got, want, "pass {pass}");
+        for (col, c) in &want {
+            assert_eq!(s.get(CellRef::new(3, *col)), Some(c), "pass {pass}: get col {col}");
+        }
+        assert_eq!(s.get(CellRef::new(3, 9)).map(|c| c.style), Some(StyleId(3)), "pass {pass}: later cell wins");
+        assert_eq!(s.rebuild(), 0);
+    }
+    let back = serde_json::to_string(&s).unwrap();
+    assert!(back.contains(&format!(r#""3":{{"0":{},"2":{},"9":{}}}"#, cell(4), cell(2), cell(3))), "{back}");
+}
