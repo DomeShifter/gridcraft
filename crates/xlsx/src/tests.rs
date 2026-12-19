@@ -2,6 +2,7 @@
 
 mod array_export;
 mod bare_cells;
+mod bare_duplicates;
 mod cellmetadata;
 mod chart_book_names;
 mod chart_bool_default;

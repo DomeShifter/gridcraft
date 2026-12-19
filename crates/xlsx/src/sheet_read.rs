@@ -18,7 +18,7 @@ use crate::package::Rel;
 use crate::read::Ctx;
 use crate::styles::read_color;
 use crate::tables::{col_width_to_px, paper_name, pt_to_px};
-use crate::xml::{self, CellSrc, El, RowItem};
+use crate::xml::{self, BareCell, CellSrc, El, RowItem};
 
 mod parts;
 mod rules;
@@ -565,7 +565,7 @@ fn read_row(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, row: &El, it
         Some(items) => {
             for item in items {
                 match item {
-                    RowItem::Bare(c) => place_cell(cx, sheet, st, c, r, &mut next_col),
+                    RowItem::Bare(c) => place_bare(cx, sheet, st, c, r, &mut next_col),
                     RowItem::Kid(i) => {
                         if let Some(c) = row.children.get(*i as usize).filter(|c| c.name == "c") {
                             place_cell(cx, sheet, st, c, r, &mut next_col);
@@ -582,24 +582,47 @@ fn read_row(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, row: &El, it
     }
 }
 
-/// Where a row's cell goes (its `r`, or the column after the previous cell), then the cell.
-fn place_cell<C: CellSrc + ?Sized>(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &C, r: u32, next_col: &mut u32) {
+/// Where a row's cell goes (its `r`, or the column after the previous cell); `None` (counted as
+/// dropped) for an unreadable or off-grid reference.
+fn cell_pos<C: CellSrc + ?Sized>(st: &mut RowState, c: &C, r: u32, next_col: &mut u32) -> Option<CellRef> {
     let pos = match c.attr("r") {
         Some(a) => match CellRef::parse(a.trim()) {
             Some(p) => p,
             None => {
                 st.dropped += 1;
-                return;
+                return None;
             }
         },
         None => CellRef::new(r, *next_col),
     };
     if pos.col >= MAX_COLS || pos.row >= MAX_ROWS {
         st.dropped += 1;
-        return;
+        return None;
     }
     *next_col = pos.col + 1;
-    read_cell(cx, sheet, st, c, pos);
+    Some(pos)
+}
+
+fn place_cell<C: CellSrc + ?Sized>(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &C, r: u32, next_col: &mut u32) {
+    if let Some(pos) = cell_pos(st, c, r, next_col) {
+        read_cell(cx, sheet, st, c, pos);
+    }
+}
+
+/// A formatting-only cell (`BareCell`: no value, formula, type or metadata). `read_cell` ends in
+/// `cells.set(pos, Cell { value: Empty, formula: None, style, py: None })` for it, replacing any
+/// earlier cell at the position (a repeated `r`: the later one wins), so that is done directly.
+/// While a dynamic-array range is recorded the full path decides (its spill check has a counter
+/// that must keep counting), so the short-cut is only taken when none is.
+fn place_bare(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &BareCell, r: u32, next_col: &mut u32) {
+    let Some(pos) = cell_pos(st, c, r, next_col) else { return };
+    if !st.dynamic.is_empty() {
+        read_cell(cx, sheet, st, c, pos);
+        return;
+    }
+    st.shared_copy_refused = false;
+    let style = cx.style(c.attr_u32("s"));
+    sheet.cells.set(pos, Cell { style, ..Cell::default() });
 }
 
 fn read_cell<C: CellSrc + ?Sized>(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &C, pos: CellRef) {
