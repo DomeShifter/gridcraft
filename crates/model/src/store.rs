@@ -525,7 +525,7 @@ fn shifted(at: u32, delta: i64, limit: u32) -> Option<u32> {
 /// dropped.
 fn shift_keys(cols: Row, delta: i64) -> Row {
     let mut out = Row(Vec::with_capacity(cols.len()));
-    for (col, cell) in cols.0 {
+    for (col, cell) in cols.0.into_iter().skip(1) {
         if let Some(c) = shifted(col, delta, gridcraft_core::MAX_COLS) {
             out.insert(c, cell);
         }
