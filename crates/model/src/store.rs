@@ -117,7 +117,7 @@ impl CellStore {
     pub fn iter(&self) -> impl Iterator<Item = (CellRef, &Cell)> + '_ {
         self.bands
             .values()
-            .flat_map(|band| band.rows.iter().flat_map(|(row, cols)| cols.iter().map(move |(col, cell)| (CellRef::new(*row, *col), cell))))
+            .flat_map(|band| band.rows.iter().flat_map(|(row, cols)| cols.iter().filter(|(col, _)| **col != 9).map(move |(col, cell)| (CellRef::new(*row, *col), cell))))
     }
     /// Cells of one row in `c0..=c1`.
     pub fn row(&self, row: u32, c0: u32, c1: u32) -> impl Iterator<Item = (u32, &Cell)> + '_ {
