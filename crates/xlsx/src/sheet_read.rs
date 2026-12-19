@@ -9,7 +9,7 @@ use gridcraft_formula::Expr;
 use gridcraft_model::{
     AutoFilter, Cell, CfOperator, CfRule, CfValueKind, Comment, CondFormat, DropdownDisplay, EditRange, ErrorStyle, FilterCriterion, FilterView, Formula,
     Hyperlink, ItemColor, LineInfo, MAX_ITEM_COLORS, NoteBox, NoteCorner, Orientation, PageOrder, PasswordHash, Sheet, SheetProtection, Sparkline,
-    SparklineKind, Table, TableColumn, TotalsFn, Validation, ValidationKind, XmlColumnPr,
+    SparklineKind, StyleId, Table, TableColumn, TotalsFn, Validation, ValidationKind, XmlColumnPr,
 };
 
 use crate::IoError;
@@ -563,8 +563,18 @@ fn read_row(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, row: &El, it
         // The row's children in document order: plain formatting-only cells as `BareCell`s,
         // everything else as the elements the full path reads.
         Some(items) => {
-            // Room for the row's cells at once (a hint only: no row exists until a cell is stored).
-            size_hint(cx, sheet, r, items.len());
+            // Room for the row's stored cells at once (a hint only: no row exists until a cell is
+            // stored). A plain `<c/>` with the default style is blank, never stored: no room.
+            if cx.reuse_rows {
+                let stored = items
+                    .iter()
+                    .filter(|i| match i {
+                        RowItem::Bare(c) => cx.style(c.attr_u32("s")) != StyleId::DEFAULT,
+                        RowItem::Kid(k) => row.children.get(*k as usize).is_some_and(|c| may_store(cx, c)),
+                    })
+                    .count();
+                size_hint(cx, sheet, r, stored);
+            }
             for item in items {
                 match item {
                     RowItem::Bare(c) => place_cell(cx, sheet, st, c, r, &mut next_col),
@@ -577,7 +587,10 @@ fn read_row(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, row: &El, it
             }
         }
         None => {
-            size_hint(cx, sheet, r, row.children.len());
+            if cx.reuse_rows {
+                let stored = row.kids("c").filter(|c| may_store(cx, c)).count();
+                size_hint(cx, sheet, r, stored);
+            }
             for c in row.kids("c") {
                 place_cell(cx, sheet, st, c, r, &mut next_col);
             }
@@ -591,7 +604,16 @@ thread_local! {
     pub(crate) static HINTS: std::cell::RefCell<Vec<(u32, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Tells the cell store how many cells row `r` will get (not with [`crate::read_xlsx_fresh_rows`]).
+/// Whether a row child may become a stored cell, for the room hint: a `c` element with no child
+/// (no value, inline string or formula), no picture (`vm`) and the default style reads as a blank
+/// cell, which the store drops. Anything else counts; a duplicate or off-grid cell can still be
+/// dropped, so the count is at most one slot per such cell too big (room only, never content).
+fn may_store(cx: &Ctx<'_>, c: &El) -> bool {
+    c.name == "c" && (!c.children.is_empty() || c.attr("vm").is_some() || cx.style(c.attr_u32("s")) != StyleId::DEFAULT)
+}
+
+/// Tells the cell store how many cells row `r` will get (only with row reuse, see
+/// [`Ctx::reuse_rows`]; [`crate::read_xlsx_fresh_rows`] gives no hint).
 fn size_hint(cx: &Ctx<'_>, sheet: &mut Sheet, r: u32, cells: usize) {
     if !cx.reuse_rows {
         return;
