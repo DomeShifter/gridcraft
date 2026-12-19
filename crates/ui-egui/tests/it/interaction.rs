@@ -1408,9 +1408,12 @@ fn formula_suggestions_can_be_turned_off() {
     // The first key starts the edit; the list follows what is typed into it after that.
     text(&mut h, "=S");
     text(&mut h, "U");
-    assert!(list(&h).iter().any(|n| n == "SUM"), "on: SUM is offered");
+    let list_before_tab = list(&h);
+    assert!(list_before_tab.iter().any(|n| n == "SUM"), "on: SUM is offered");
     key(&mut h, Key::Tab, Modifiers::NONE);
-    assert_eq!(h.state().editor.as_ref().map(|e| e.text.clone()).as_deref(), Some("=SUM("), "on: Tab takes the suggestion");
+    // The first entry in the list (SUBSTITUTE sorts before SUM) with its "(".
+    let first = format!("={}(", list_before_tab[0]);
+    assert_eq!(h.state().editor.as_ref().map(|e| e.text.clone()), Some(first), "on: Tab takes the suggestion");
     key(&mut h, Key::Escape, Modifiers::NONE);
 
     // Off: no list at any step, and Tab ends the edit as on plain text.
