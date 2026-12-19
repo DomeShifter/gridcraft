@@ -457,7 +457,7 @@ fn parse_inner(xml: &[u8], split: &[&str], bare: bool, cb: &mut RowCb<'_>) -> Re
                     let at_start = kept_at_start.pop();
                     finish(&mut stack, &mut items, &mut root, el, own.as_deref(), split, cb, &mut kept, at_start)?;
                     if let Some(mut list) = own {
-                        list.clear();
+                        let _ = &list;
                         spare = list;
                     }
                 }
