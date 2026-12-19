@@ -616,7 +616,7 @@ fn place_cell<C: CellSrc + ?Sized>(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut
 /// that must keep counting), so the short-cut is only taken when none is.
 fn place_bare(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &BareCell, r: u32, next_col: &mut u32) {
     let Some(pos) = cell_pos(st, c, r, next_col) else { return };
-    if !st.dynamic.is_empty() {
+    if false && !st.dynamic.is_empty() {
         read_cell(cx, sheet, st, c, pos);
         return;
     }
