@@ -202,6 +202,10 @@ impl SheetApp {
                 self.ui.autocomplete = p.get("on").and_then(Json::as_bool).unwrap_or(!self.ui.autocomplete);
                 Ok(json!({"on": self.ui.autocomplete}))
             }
+            "options.formulaSuggest" => {
+                self.ui.formula_suggest = p.get("on").and_then(Json::as_bool).unwrap_or(!self.ui.formula_suggest);
+                Ok(json!({"on": self.ui.formula_suggest}))
+            }
             "options.highlightActiveRow" => {
                 self.ui.highlight_active_row = p.get("on").and_then(Json::as_bool).unwrap_or(!self.ui.highlight_active_row);
                 Ok(json!({"on": self.ui.highlight_active_row}))

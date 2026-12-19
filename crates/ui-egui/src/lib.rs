@@ -184,6 +184,9 @@ pub struct UiState {
     /// Enable AutoComplete for cell values (File ▸ Options ▸ Editing): typed text is completed
     /// from the one matching entry in the same column.
     pub autocomplete: bool,
+    /// The list of matching functions and named ranges under a formula being typed (StarSheets
+    /// 0143). Off: no list opens, and Tab and Enter act as on plain text; the argument hint stays.
+    pub formula_suggest: bool,
     /// Tint the active cell's whole row (File ▸ Options ▸ General), on every sheet and workbook, so
     /// the eye keeps its place across a wide table. A preference: nothing goes into the file.
     pub highlight_active_row: bool,
@@ -241,6 +244,7 @@ impl Default for UiState {
             paste_pictures_in_cell: false,
             menu_look: None,
             autocomplete: true,
+            formula_suggest: true,
             highlight_active_row: false,
             autosave: false,
             recent: vec![],

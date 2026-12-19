@@ -1392,6 +1392,36 @@ fn column_autocomplete_can_be_turned_off() {
     assert_eq!(h.state_mut().run("options.autoComplete", json!({})), Ok(json!({"on": true})), "no parameters: it toggles");
 }
 
+/// StarSheets 0143: the function and name list under a formula can be turned off; typing and Tab
+/// then act as on plain text.
+#[test]
+fn formula_suggestions_can_be_turned_off() {
+    assert!(gridcraft_ui_egui::UiState::default().formula_suggest);
+    let old: gridcraft_ui_egui::UiState = serde_json::from_str(r#"{"dark": true}"#).unwrap();
+    assert!(old.formula_suggest, "a ui.json written before the setting existed keeps it on");
+    let list = |h: &egui_kittest::Harness<'static, SheetApp>| h.state().editor.as_ref().expect("still editing").autocomplete.clone();
+
+    // On (the positive control): "=SU" opens the list and Tab takes its first entry.
+    let mut s = blank();
+    s.execute("selection.set", json!({"cell": "A1"})).unwrap();
+    let mut h = harness(s);
+    text(&mut h, "=SU");
+    assert!(list(&h).iter().any(|n| n == "SUM"), "on: SUM is offered");
+    key(&mut h, Key::Tab, Modifiers::NONE);
+    assert_eq!(h.state().editor.as_ref().map(|e| e.text.clone()).as_deref(), Some("=SUM("), "on: Tab takes the suggestion");
+    key(&mut h, Key::Escape, Modifiers::NONE);
+
+    // Off: no list at any step, and Tab ends the edit as on plain text.
+    assert_eq!(h.state_mut().run("options.formulaSuggest", json!({"on": false})), Ok(json!({"on": false})));
+    for t in ["=", "S", "U"] {
+        text(&mut h, t);
+        assert!(list(&h).is_empty(), "off: no list after {t:?}");
+    }
+    key(&mut h, Key::Tab, Modifiers::NONE);
+    assert!(h.state().editor.is_none(), "off: Tab ends the edit");
+    assert_eq!(h.state_mut().run("options.formulaSuggest", json!({})), Ok(json!({"on": true})), "no parameters: it toggles");
+}
+
 /// An .xlsm carrying a VBA project, saved to bytes.
 fn macro_workbook_bytes() -> Vec<u8> {
     let mut wb = gridcraft_engine::model::Workbook::new();

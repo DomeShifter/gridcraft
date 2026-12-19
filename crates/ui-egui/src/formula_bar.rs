@@ -723,11 +723,13 @@ pub fn editor_widget(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, font: 
                 app.session.active().map(|d| crate::formula_locale::completion_name(name, ed.locale, &d.wb, ed.sheet)).unwrap_or(name).to_string()
             })
             .collect();
-        ed.update_autocomplete(&names);
+        // Turned off (StarSheets 0143): no list, so Tab and Enter act as on plain text.
+        ed.update_autocomplete(if app.ui.formula_suggest { &names } else { &[] });
         // Named ranges the edited sheet can see (workbook-wide or its own), as suggestions too.
         let defined: Vec<(String, String)> = app
             .session
             .active()
+            .filter(|_| app.ui.formula_suggest)
             .map(|d| {
                 d.wb.names.iter().filter(|n| !n.hidden && n.scope.is_none_or(|s| s == ed.sheet)).map(|n| (n.name.clone(), n.formula.clone())).collect()
             })
