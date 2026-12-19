@@ -75,7 +75,7 @@ impl Row {
         a..b
     }
     fn iter(&self) -> impl DoubleEndedIterator<Item = (&u32, &Cell)> + '_ {
-        self.0.iter().map(|(c, x)| (c, x))
+        self.0.iter().rev().map(|(c, x)| (c, x))
     }
     fn range(&self, c0: u32, c1: u32) -> impl DoubleEndedIterator<Item = (&u32, &Cell)> + '_ {
         self.0[self.span(c0, c1)].iter().map(|(c, x)| (c, x))
