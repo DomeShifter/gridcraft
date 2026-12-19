@@ -138,7 +138,7 @@ fn ten_thousand_generated_rows_read_the_same_both_ways() {
 fn bare_count(body: &str) -> usize {
     let xml = format!(r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{body}</worksheet>"#);
     let mut n = 0;
-    crate::xml::parse_rows(xml.as_bytes(), true, &mut |_, items| {
+    crate::xml::parse_rows(xml.as_bytes(), true, true, &mut |_, items| {
         n += items.unwrap_or_default().iter().filter(|i| matches!(i, crate::xml::RowItem::Bare(_))).count();
         Ok(())
     })
@@ -173,7 +173,7 @@ fn only_the_plain_spelling_takes_the_fast_path() {
     }
     // A row that is the part's root is never handed out as a row, so it never collects cells.
     let mut n = 0;
-    crate::xml::parse_rows(br#"<row><c r="A1" s="1"/></row>"#, true, &mut |_, _| {
+    crate::xml::parse_rows(br#"<row><c r="A1" s="1"/></row>"#, true, true, &mut |_, _| {
         n += 1;
         Ok(())
     })
