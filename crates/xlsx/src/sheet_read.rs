@@ -573,7 +573,7 @@ fn read_row(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, row: &El, it
                         RowItem::Kid(k) => row.children.get(*k as usize).is_some_and(|c| may_store(cx, c)),
                     })
                     .count();
-                size_hint(cx, sheet, r, stored);
+                size_hint(sheet, r, stored);
             }
             for item in items {
                 match item {
@@ -589,7 +589,7 @@ fn read_row(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, row: &El, it
         None => {
             if cx.reuse_rows {
                 let stored = row.kids("c").filter(|c| may_store(cx, c)).count();
-                size_hint(cx, sheet, r, stored);
+                size_hint(sheet, r, stored);
             }
             for c in row.kids("c") {
                 place_cell(cx, sheet, st, c, r, &mut next_col);
@@ -613,12 +613,9 @@ fn may_store(cx: &Ctx<'_>, c: &El) -> bool {
     c.name == "c" && (!c.children.is_empty() || cx.style(c.attr_u32("s")) != StyleId::DEFAULT)
 }
 
-/// Tells the cell store how many cells row `r` will get (only with row reuse, see
-/// [`Ctx::reuse_rows`]; [`crate::read_xlsx_fresh_rows`] gives no hint).
-fn size_hint(cx: &Ctx<'_>, sheet: &mut Sheet, r: u32, cells: usize) {
-    if !cx.reuse_rows {
-        return;
-    }
+/// Tells the cell store how many cells row `r` will get (callers give it only with row reuse,
+/// see [`Ctx::reuse_rows`]; [`crate::read_xlsx_fresh_rows`] gives no hint).
+fn size_hint(sheet: &mut Sheet, r: u32, cells: usize) {
     #[cfg(test)]
     HINTS.with(|h| h.borrow_mut().push((r, cells)));
     sheet.cells.row_size_hint(r, cells);
