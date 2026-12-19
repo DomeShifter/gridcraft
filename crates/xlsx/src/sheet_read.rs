@@ -605,11 +605,12 @@ thread_local! {
 }
 
 /// Whether a row child may become a stored cell, for the room hint: a `c` element with no child
-/// (no value, inline string or formula), no picture (`vm`) and the default style reads as a blank
-/// cell, which the store drops. Anything else counts; a duplicate or off-grid cell can still be
-/// dropped, so the count is at most one slot per such cell too big (room only, never content).
+/// (no value, inline string or formula) and the default style reads as a blank cell, which the
+/// store drops. Anything else counts. The count only sizes a list, never what is stored: a
+/// duplicate or off-grid cell counted here, or a childless picture cell (`vm`, files write a
+/// `<v>` fallback) not counted, costs one slot or one list growth, nothing more.
 fn may_store(cx: &Ctx<'_>, c: &El) -> bool {
-    c.name == "c" && (!c.children.is_empty() || c.attr("vm").is_some() || cx.style(c.attr_u32("s")) != StyleId::DEFAULT)
+    c.name == "c" && (!c.children.is_empty() || cx.style(c.attr_u32("s")) != StyleId::DEFAULT)
 }
 
 /// Tells the cell store how many cells row `r` will get (only with row reuse, see

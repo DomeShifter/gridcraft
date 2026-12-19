@@ -227,6 +227,8 @@ fn the_room_hint_counts_only_cells_that_are_stored() {
         r#"<row r="3"><c r="A3"/><c r="B3" s="0"/><c r="C3" t="n"/></row>"#,
         // Mixed with formulas and an inline string.
         r#"<row r="4"><c r="A4"><f>1+2</f></c><c r="B4"/><c r="C4" t="inlineStr"><is><t>x</t></is></c><c r="D4" s="4"/></row>"#,
+        // A child that is no cell gets no room.
+        r#"<row r="5"><c r="A5" s="1"/><extLst><ext uri="x"><y/></ext></extLst></row>"#,
     ];
     let bytes = package(&rows, "");
     for (path, wb) in [
@@ -241,7 +243,7 @@ fn the_room_hint_counts_only_cells_that_are_stored() {
             assert_eq!(*n, stored, "{path}: hint for row {} vs cells it stores", r + 1);
             stored_total += stored;
         }
-        assert_eq!(stored_total, 2 + 2 + 0 + 3, "{path}: cells stored");
+        assert_eq!(stored_total, 2 + 2 + 0 + 3 + 1, "{path}: cells stored");
     }
     // The fresh-row reader gives no hint at all.
     let (_, none) = read_xlsx_hints(&bytes, |b| read_xlsx_fresh_rows(b, ReadOptions::default()).unwrap().0);
