@@ -380,6 +380,7 @@ fn parse_inner(xml: &[u8], split: &[&str], bare: bool, cb: &mut RowCb<'_>) -> Re
     // With `bare`, the children of each open streamed `row`, in order (`None` for every other
     // open element); parallel to `stack`.
     let mut items: Vec<Option<Vec<RowItem>>> = Vec::new();
+    let mut spare: Vec<RowItem> = Vec::new();
     // Attach a finished element to its parent (or emit it / make it the root).
     #[allow(clippy::too_many_arguments)]
     fn finish(
@@ -387,7 +388,7 @@ fn parse_inner(xml: &[u8], split: &[&str], bare: bool, cb: &mut RowCb<'_>) -> Re
         items: &mut [Option<Vec<RowItem>>],
         root: &mut Option<El>,
         el: El,
-        own: Option<Vec<RowItem>>,
+        own: Option<&[RowItem]>,
         split: &[&str],
         cb: &mut RowCb<'_>,
         kept: &mut usize,
@@ -397,7 +398,7 @@ fn parse_inner(xml: &[u8], split: &[&str], bare: bool, cb: &mut RowCb<'_>) -> Re
         match stack.last_mut() {
             Some(parent) => {
                 if shallow && split.contains(&el.name.as_str()) {
-                    cb(el, own.as_deref())?;
+                    cb(el, own)?;
                     // The element and everything parsed inside it have left the tree.
                     if let Some(k) = kept_at_start {
                         *kept = k;
@@ -433,7 +434,8 @@ fn parse_inner(xml: &[u8], split: &[&str], bare: bool, cb: &mut RowCb<'_>) -> Re
                 // children in order, so plain formatting-only cells need no element.
                 let row = bare && (1..=2).contains(&stack.len()) && el.name == "row" && split.contains(&"row");
                 stack.push(el);
-                items.push(row.then(Vec::new));
+                // One list serves every row in turn (cleared, not freed), so a row costs no list of its own.
+                items.push(row.then(|| std::mem::take(&mut spare)));
                 kept_at_start.push(kept);
             }
             Event::Empty(e) => {
@@ -453,7 +455,11 @@ fn parse_inner(xml: &[u8], split: &[&str], bare: bool, cb: &mut RowCb<'_>) -> Re
                 if let Some(el) = stack.pop() {
                     let own = items.pop().flatten();
                     let at_start = kept_at_start.pop();
-                    finish(&mut stack, &mut items, &mut root, el, own, split, cb, &mut kept, at_start)?;
+                    finish(&mut stack, &mut items, &mut root, el, own.as_deref(), split, cb, &mut kept, at_start)?;
+                    if let Some(mut list) = own {
+                        list.clear();
+                        spare = list;
+                    }
                 }
             }
             Event::Text(t) => {
@@ -494,7 +500,7 @@ fn parse_inner(xml: &[u8], split: &[&str], bare: bool, cb: &mut RowCb<'_>) -> Re
     while let Some(el) = stack.pop() {
         let own = items.pop().flatten();
         let at_start = kept_at_start.pop();
-        finish(&mut stack, &mut items, &mut root, el, own, split, cb, &mut kept, at_start)?;
+        finish(&mut stack, &mut items, &mut root, el, own.as_deref(), split, cb, &mut kept, at_start)?;
     }
     root.ok_or_else(|| IoError::Xml("no root element".into()))
 }

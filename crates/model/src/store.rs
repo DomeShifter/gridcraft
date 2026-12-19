@@ -122,7 +122,25 @@ impl<'de> Deserialize<'de> for Row {
 pub struct CellStore {
     bands: BTreeMap<u32, Arc<Band>>,
     len: usize,
+    /// How many cells the reader expects in one row, for the next `set` only (see
+    /// [`CellStore::row_size_hint`]). Never saved, never part of equality.
+    #[serde(skip)]
+    hint: RowHint,
 }
+
+/// A pending room hint `(row, cells)`. Equal to every other hint, so two stores that hold the
+/// same cells stay equal whatever the reader told them.
+#[derive(Clone, Copy, Debug, Default)]
+struct RowHint(Option<(u32, usize)>);
+
+impl PartialEq for RowHint {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// Most room a hint may ask for in one row (the grid's column count is the real limit).
+const MAX_HINT: usize = 16_384;
 
 impl CellStore {
     pub fn new() -> Self {
@@ -133,6 +151,17 @@ impl CellStore {
     }
     pub fn is_empty(&self) -> bool {
         self.len == 0
+    }
+    /// Tells the store that the next stored cell starts `row`, which will get about `cells` cells:
+    /// if that cell makes a NEW row, the row's list is made that big at once instead of growing
+    /// step by step. Only a hint: it creates no row, changes no cell, and is dropped by the next
+    /// `set` that stores a cell (a blank cell, which is not stored, leaves it for the next one).
+    pub fn row_size_hint(&mut self, row: u32, cells: usize) {
+        self.hint = RowHint(Some((row, cells.min(MAX_HINT))));
+    }
+    #[cfg(test)]
+    pub(crate) fn row_capacity(&self, c: CellRef) -> Option<usize> {
+        self.bands.get(&(c.row / BAND))?.rows.get(&c.row).map(|r| r.0.capacity())
     }
     pub fn get(&self, c: CellRef) -> Option<&Cell> {
         self.bands.get(&(c.row / BAND))?.rows.get(&c.row)?.get(c.col)
@@ -151,8 +180,16 @@ impl CellStore {
             self.remove(c);
             return;
         }
+        let room = match self.hint.0.take() {
+            Some((row, n)) if row == c.row => n,
+            _ => 0,
+        };
         let band = Arc::make_mut(self.bands.entry(c.row / BAND).or_default());
-        if band.rows.entry(c.row).or_default().insert(c.col, cell).is_none() {
+        let row = match band.rows.entry(c.row) {
+            Entry::Occupied(slot) => slot.into_mut(),
+            Entry::Vacant(slot) => slot.insert(Row(Vec::with_capacity(room))),
+        };
+        if row.insert(c.col, cell).is_none() {
             self.len += 1;
         }
     }

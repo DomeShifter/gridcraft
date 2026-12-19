@@ -563,6 +563,8 @@ fn read_row(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, row: &El, it
         // The row's children in document order: plain formatting-only cells as `BareCell`s,
         // everything else as the elements the full path reads.
         Some(items) => {
+            // Room for the row's cells at once (a hint only: no row exists until a cell is stored).
+            sheet.cells.row_size_hint(r, items.len());
             for item in items {
                 match item {
                     RowItem::Bare(c) => place_cell(cx, sheet, st, c, r, &mut next_col),
@@ -575,6 +577,7 @@ fn read_row(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, row: &El, it
             }
         }
         None => {
+            sheet.cells.row_size_hint(r, row.children.len());
             for c in row.kids("c") {
                 place_cell(cx, sheet, st, c, r, &mut next_col);
             }
