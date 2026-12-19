@@ -295,14 +295,14 @@ fn shift_step(rng: &mut Lcg, s: &mut CellStore, r: &mut Reference) -> String {
         }
         2 | 3 => {
             let (a2, p) = (a.max(row(rng)), pos(rng, r));
-            let (r0, r1, from) = (a.min(a2), a.max(a2), if rng.below(2) == 0 { p.1 } else { b });
+            let (r0, r1, from) = (a.min(a2), a.max(a2), if rng.below(2) == 0 { p.1.min(MAX_COLS - 1) } else { b });
             s.shift_cols_in_rows(r0, r1, from, d);
             r.shift_cols_in_rows(r0, r1, from, d);
             format!("shift_cols_in_rows {r0}..{r1} from {from} {d}")
         }
         _ => {
             let (b2, p) = (b.max(col(rng)), pos(rng, r));
-            let (c0, c1, from) = (b.min(b2), b.max(b2), if rng.below(2) == 0 { p.0 } else { a });
+            let (c0, c1, from) = (b.min(b2), b.max(b2), if rng.below(2) == 0 { p.0.min(MAX_ROWS - 1) } else { a });
             s.shift_rows_in_cols(c0, c1, from, d);
             r.shift_rows_in_cols(c0, c1, from, d);
             format!("shift_rows_in_cols {c0}..{c1} from {from} {d}")
@@ -312,7 +312,9 @@ fn shift_step(rng: &mut Lcg, s: &mut CellStore, r: &mut Reference) -> String {
 
 /// Takes a block out (Delete / Cut); sometimes to the right edge, where the store takes whole rows.
 fn take_step(rng: &mut Lcg, s: &mut CellStore, r: &mut Reference) -> String {
-    let (p, q) = (pos(rng, r), (row(rng), col(rng)));
+    // Ranges start on the grid (a range that starts past its edge is not a range a command makes).
+    let p = pos(rng, r);
+    let (p, q) = ((p.0.min(MAX_ROWS - 1), p.1.min(MAX_COLS - 1)), (row(rng), col(rng)));
     let (x, y) = ((p.0.min(q.0), p.1.min(q.1)), (p.0.max(q.0), p.1.max(q.1)));
     let y = if rng.below(3) == 0 { (y.0, MAX_COLS - 1) } else { y };
     let want = r.take(|p| Reference::in_range(p, x, y));
