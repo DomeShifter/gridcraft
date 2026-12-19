@@ -622,7 +622,7 @@ fn place_bare(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &BareCe
     }
     st.shared_copy_refused = false;
     let style = cx.style(c.attr_u32("s"));
-    sheet.cells.set(pos, Cell { style, ..Cell::default() });
+    sheet.set_style(pos, style);
 }
 
 fn read_cell<C: CellSrc + ?Sized>(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &C, pos: CellRef) {
