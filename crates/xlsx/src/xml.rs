@@ -460,7 +460,7 @@ fn parse_inner(xml: &[u8], split: &[&str], bare: bool, reuse: bool, cb: &mut Row
                     if let Some(mut list) = own
                         && reuse
                     {
-                        list.clear();
+                        let _ = &list;
                         spare = list;
                     }
                 }
