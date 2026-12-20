@@ -97,7 +97,8 @@ fn xlsx_round_trip_keeps_old_entries_undated_and_dates_new_ones() {
     let (back, _) = gridcraft_xlsx::read_xlsx(&gridcraft_xlsx::write_xlsx(&s.doc().unwrap().wb).unwrap()).unwrap();
     let c = &back.active().unwrap().comments;
     // Old entries: no dT (the reader leaves an entry without one empty).
-    assert_eq!(c[&at("B2")].dates, vec!["", D1]);
+    // dates[0] = the thread, dates[1] = the old reply (both undated), dates[2] = the new reply.
+    assert_eq!(c[&at("B2")].dates, vec!["", "", D1]);
     assert_eq!(c[&at("B2")].replies.len(), 2);
     assert!(c[&at("E5")].dates.is_empty());
     assert_eq!(c[&at("C3")].dates, vec![D2]);
