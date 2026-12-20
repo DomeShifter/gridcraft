@@ -300,21 +300,77 @@ pub(super) fn comments_xml(sheet: &Sheet, ids: &BTreeMap<CellRef, Vec<String>>) 
 /// Anything else is left out rather than written into the file. The engine checks a new comment's
 /// date with it too, so a date it keeps is one the file gets.
 pub fn iso_datetime(d: &str) -> bool {
+    excel_dt(d).is_some()
+}
+
+/// A comment date as Excel itself writes `dT`: UTC with no zone designator and two decimals of
+/// seconds, `2026-12-20T09:12:05.37` (MS-XLSX CT_ThreadedComment `dT`, an xsd:dateTime; Excel
+/// writes it zoneless in UTC). Takes any `2024-05-01T09:30:00` with an optional fraction (any
+/// number of digits, cut to two) and an optional zone (`Z`, `+01:00`, `-05:00`; none = UTC
+/// already), so a date read from Excel goes back out unchanged and one made elsewhere is moved to
+/// UTC. `None` for anything else.
+pub fn excel_dt(d: &str) -> Option<String> {
     let b = d.as_bytes();
-    let digits = |r: std::ops::Range<usize>| b.get(r).is_some_and(|s| s.iter().all(u8::is_ascii_digit));
-    d.len() <= 40
-        && digits(0..4)
-        && b.get(4) == Some(&b'-')
-        && digits(5..7)
-        && b.get(7) == Some(&b'-')
-        && digits(8..10)
-        && b.get(10) == Some(&b'T')
-        && digits(11..13)
-        && b.get(13) == Some(&b':')
-        && digits(14..16)
-        && b.get(16) == Some(&b':')
-        && digits(17..19)
-        && b.get(19..).is_some_and(|rest| rest.iter().all(|c| c.is_ascii_digit() || b".:+-Z".contains(c)))
+    let num = |r: std::ops::Range<usize>| -> Option<i64> {
+        let s = b.get(r)?;
+        if s.is_empty() || !s.iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        std::str::from_utf8(s).ok()?.parse().ok()
+    };
+    if d.len() > 40 || b.get(4) != Some(&b'-') || b.get(7) != Some(&b'-') || b.get(10) != Some(&b'T') {
+        return None;
+    }
+    if b.get(13) != Some(&b':') || b.get(16) != Some(&b':') {
+        return None;
+    }
+    let (y, mo, day, h, mi, s) = (num(0..4)?, num(5..7)?, num(8..10)?, num(11..13)?, num(14..16)?, num(17..19)?);
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&day) || h > 23 || mi > 59 || s > 60 {
+        return None;
+    }
+    let mut at = 19;
+    let mut hundredths = 0;
+    if b.get(at) == Some(&b'.') {
+        let n = b[at + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
+        if n == 0 {
+            return None;
+        }
+        let two = |i: usize| b.get(at + 1 + i).filter(|_| i < n).map_or(0, |c| i64::from(*c - b'0'));
+        hundredths = two(0) * 10 + two(1);
+        at += 1 + n;
+    }
+    let offset = match &b[at..] {
+        [] | [b'Z'] => 0,
+        [sign @ (b'+' | b'-'), _, _, b':', _, _] => {
+            let (oh, om) = (num(at + 1..at + 3)?, num(at + 4..at + 6)?);
+            if oh > 23 || om > 59 {
+                return None;
+            }
+            (oh * 3600 + om * 60) * if *sign == b'+' { 1 } else { -1 }
+        }
+        _ => return None,
+    };
+    // Days from 1970-01-01 (Howard Hinnant's days-from-civil), then back to a UTC date.
+    let yy = if mo <= 2 { y - 1 } else { y };
+    let era = yy.div_euclid(400);
+    let yoe = yy - era * 400;
+    let doy = (153 * ((mo + 9) % 12) + 2) / 5 + day - 1;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    let secs = days * 86_400 + h * 3600 + mi * 60 + s.min(59) - offset;
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let dd = doy - (153 * mp + 2) / 5 + 1;
+    let mm = if mp < 10 { mp + 3 } else { mp - 9 };
+    let yy = yoe + era * 400 + i64::from(mm <= 2);
+    if !(0..=9999).contains(&yy) {
+        return None;
+    }
+    Some(format!("{yy:04}-{mm:02}-{dd:02}T{:02}:{:02}:{:02}.{hundredths:02}", rem / 3600, rem % 3600 / 60, rem % 60))
 }
 
 /// `xl/threadedComments/threadedCommentN.xml`: each thread, then its replies (`parentId`).
@@ -331,8 +387,8 @@ pub(super) fn threaded_xml(sheet: &Sheet, ids: &BTreeMap<CellRef, Vec<String>>, 
         let Some(c) = sheet.comments.get(cell) else { continue };
         let entries = std::iter::once((&c.author, &c.text)).chain(c.replies.iter().map(|(a, t)| (a, t)));
         for (k, ((author, text), own)) in entries.zip(id).enumerate() {
-            let date = match c.dates.get(k).filter(|d| iso_datetime(d)) {
-                Some(d) => format!(" dT=\"{}\"", esc_attr(d)),
+            let date = match c.dates.get(k).and_then(|d| excel_dt(d)) {
+                Some(d) => format!(" dT=\"{}\"", esc_attr(&d)),
                 None => String::new(),
             };
             let tail = match (k, id.first()) {

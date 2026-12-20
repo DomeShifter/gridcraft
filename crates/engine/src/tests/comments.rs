@@ -98,10 +98,11 @@ fn xlsx_round_trip_keeps_old_entries_undated_and_dates_new_ones() {
     let c = &back.active().unwrap().comments;
     // Old entries: no dT (the reader leaves an entry without one empty).
     // dates[0] = the thread, dates[1] = the old reply (both undated), dates[2] = the new reply.
-    assert_eq!(c[&at("B2")].dates, vec!["", "", D1]);
+    // The new dates come back in Excel's own form (UTC, no zone, two decimals), the same instants.
+    assert_eq!(c[&at("B2")].dates, vec!["", "", "2026-12-20T09:12:00.00"]);
     assert_eq!(c[&at("B2")].replies.len(), 2);
     assert!(c[&at("E5")].dates.is_empty());
-    assert_eq!(c[&at("C3")].dates, vec![D2]);
+    assert_eq!(c[&at("C3")].dates, vec!["2026-12-20T09:40:30.25"]);
     assert_eq!(c[&at("C3")].text, "new thread");
 }
 

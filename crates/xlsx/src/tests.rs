@@ -17,6 +17,7 @@ mod filter_views_roundtrip;
 mod grid_size;
 mod encrypted_tests;
 mod equation_tests;
+mod comment_dt;
 mod fixtures;
 mod google_sheets_dummy;
 mod ink_roundtrip;

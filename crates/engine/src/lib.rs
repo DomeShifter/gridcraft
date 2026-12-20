@@ -642,13 +642,13 @@ impl Session {
         wb.styles = gridcraft_model::StyleTable::with_default(normal);
         wb.theme = gridcraft_model::Theme::file_default();
     }
-    /// The warning an edit of `at` on `sheet` gets from sheet protection, or `None` when the edit
-    /// is allowed. Front ends ask before opening an editor, so typing into a locked cell never
-    /// leaves a draft that can't be entered (and so blocks saving).
     /// A view-only session whose person may comment ([`Session::comment_only`]).
     pub fn commenting(&self) -> bool {
         self.read_only && self.comment_only
     }
+    /// The warning an edit of `at` on `sheet` gets from sheet protection, or `None` when the edit
+    /// is allowed. Front ends ask before opening an editor, so typing into a locked cell never
+    /// leaves a draft that can't be entered (and so blocks saving).
     pub fn locked_cell_message(&self, sheet: usize, at: CellRef) -> Option<String> {
         if self.read_only {
             return Some(VIEW_ONLY.to_string());
