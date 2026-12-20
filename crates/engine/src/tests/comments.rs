@@ -181,3 +181,31 @@ fn a_commenter_leaves_notes_alone() {
     s.execute("review.newComment", json!({"cell": "A1", "text": "over"})).unwrap();
     assert!(comment(&s, "A1").unwrap().threaded);
 }
+
+/// StarSheets card 113 slice 2b: a cell keeps ONE comment (a note and a thread are the same slot,
+/// told apart by `threaded`), so a note written on a thread's cell used to REPLACE the whole
+/// thread: its words, its author, every reply, the dates and the resolved mark. Now a note is
+/// refused there, for everyone, and the thread stays exactly as it was; notes elsewhere still work.
+#[test]
+fn a_note_never_replaces_a_comment_thread() {
+    let mut s = s();
+    s.execute("review.newComment", json!({"cell": "B2", "text": "is 148 right?", "author": "Maya Lee (maya)", "date": D1})).unwrap();
+    s.execute("review.replyComment", json!({"cell": "B2", "text": "yes", "author": "Sam Ode (sam)", "date": D2})).unwrap();
+    s.execute("review.resolveComment", json!({"cell": "B2", "resolved": true})).unwrap();
+    let thread = comment(&s, "B2").unwrap();
+    assert!(thread.threaded && thread.resolved && thread.replies.len() == 1);
+    let err = s.execute("review.newNote", json!({"cell": "B2", "text": "plain", "author": "Ed"})).map(|_| ()).expect_err("a note over a thread");
+    assert!(err.to_string().contains("This cell has a comment"), "{err}");
+    assert_eq!(comment(&s, "B2"), Some(thread.clone()), "the thread is kept as it was");
+    // The positive control for the read above: a note on a plain cell is written, and writing it
+    // again edits it.
+    s.execute("review.newNote", json!({"cell": "C3", "text": "a note", "author": "Ed"})).unwrap();
+    s.execute("review.newNote", json!({"cell": "C3", "text": "changed"})).unwrap();
+    let note = comment(&s, "C3").unwrap();
+    assert!(!note.threaded && note.text == "changed" && note.author == "Ed");
+    // Saved and opened again, the thread comes back with its reply, dates and resolved mark.
+    let (back, _) = gridcraft_xlsx::read_xlsx(&gridcraft_xlsx::write_xlsx(&s.doc().unwrap().wb).unwrap()).unwrap();
+    let c = &back.active().unwrap().comments[&at("B2")];
+    assert_eq!((c.author.as_str(), c.text.as_str(), c.replies.clone(), c.resolved), (thread.author.as_str(), thread.text.as_str(), thread.replies, true));
+    assert_eq!(c.dates.len(), 2);
+}

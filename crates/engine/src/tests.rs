@@ -4398,11 +4398,11 @@ fn editing_a_note_or_a_comment_keeps_its_thread() {
     let note = &sh.comments[&CellRef::parse("A1").unwrap()];
     assert_eq!((note.author.as_str(), note.text.as_str()), ("Ada", "changed"));
     assert!(note.visible && !note.threaded);
-    // A note written over a comment replaces it.
-    s.execute("review.newNote", json!({"cell": "B2", "text": "plain"})).unwrap();
+    // A note written over a comment is refused: the thread and its replies stay (StarSheets card 113).
+    assert!(s.execute("review.newNote", json!({"cell": "B2", "text": "plain"})).is_err());
     let d = s.doc().unwrap();
-    let replaced = &d.wb.active().unwrap().comments[&CellRef::parse("B2").unwrap()];
-    assert!(!replaced.threaded && replaced.replies.is_empty());
+    let kept = &d.wb.active().unwrap().comments[&CellRef::parse("B2").unwrap()];
+    assert!(kept.threaded && kept.replies.len() == 1 && kept.text == "edited");
 }
 
 /// A cut moves the block's notes, hyperlinks and merged areas with it. The source's cells and
