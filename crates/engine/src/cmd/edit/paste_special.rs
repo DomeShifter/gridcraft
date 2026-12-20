@@ -312,12 +312,12 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
                     match what {
                         What::Comments => {
                             if let Some(cm) = src_sheet.comments.get(&sc).cloned() {
-                                cx.sheet_mut(dest_sheet)?.comments.insert(dest, cm);
+                                put_comment(cx.sheet_mut(dest_sheet)?, dest, cm, cut_move)?;
                             }
                         }
                         What::All => {
                             if let Some(cm) = src_sheet.comments.get(&sc).cloned() {
-                                cx.sheet_mut(dest_sheet)?.comments.insert(dest, cm);
+                                put_comment(cx.sheet_mut(dest_sheet)?, dest, cm, cut_move)?;
                             }
                             if let Some(h) = src_sheet.hyperlinks.get(&sc).cloned() {
                                 cx.sheet_mut(dest_sheet)?.hyperlinks.insert(dest, h);
@@ -394,6 +394,19 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
         s.clipboard = None;
     }
     Ok(json!({"pasted": s.doc()?.selection.a1()}))
+}
+
+/// Writes a pasted note or comment `cm` at `at`. A cell keeps one comment: a comment thread
+/// already there (StarSheets card 400) is never replaced, its replies would go too. A copy leaves
+/// it be (the copied one is still at its own cell); a move (`moving`) is refused instead, as the
+/// moved one has left its cell and would be lost. The paste runs as one edit, so a refusal changes
+/// nothing and leaves nothing to undo.
+fn put_comment(sh: &mut gridcraft_model::Sheet, at: CellRef, cm: gridcraft_model::Comment, moving: bool) -> Result<()> {
+    if sh.comments.get(&at).is_some_and(|c| c.threaded) {
+        return if moving { Err(EngineError::Other(crate::THREAD_IN_THE_WAY.into())) } else { Ok(()) };
+    }
+    sh.comments.insert(at, cm);
+    Ok(())
 }
 
 /// Most cells one Paste Link writes (it writes a formula into every cell of the copied area,
