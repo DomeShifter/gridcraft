@@ -463,10 +463,14 @@ pub(super) fn context_menu(app: &mut SheetApp, ui: &mut egui::Ui) {
                     );
                 }
             }
-            // A cell with a note offers to edit or delete it, as Google Sheets does.
-            let has_note = app.session.active().is_some_and(|d| d.wb.active().is_some_and(|sh| sh.comments.contains_key(&d.selection.active)));
-            if sheets
-                && has_note
+            // A cell with a note offers to edit or delete it, as Google Sheets does. A cell keeps one
+            // comment, so a comment thread's cell offers no note rows: a note would replace the
+            // thread, replies and all (StarSheets card 113).
+            let threaded = app.session.active().and_then(|d| d.wb.active().and_then(|sh| sh.comments.get(&d.selection.active)).map(|c| c.threaded));
+            if threaded == Some(true) {
+                items.retain(|(_, id)| *id != "ui:newNote");
+            } else if sheets
+                && threaded == Some(false)
                 && let Some(i) = items.iter().position(|(_, id)| *id == "ui:newNote")
             {
                 items.splice(i..=i, [("Edit note", "ui:newNote"), ("Delete note", "review.deleteComment")]);

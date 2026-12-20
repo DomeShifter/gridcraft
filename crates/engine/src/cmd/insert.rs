@@ -1483,6 +1483,10 @@ fn comment(s: &mut Session, p: &Json, threaded: bool) -> Result<Json> {
         if commenting && comments.get(&at).is_some_and(|c| !c.threaded) {
             return Err(EngineError::Other(crate::NOTE_NOT_COMMENT.into()));
         }
+        // A cell keeps one comment: a note never writes over a thread (its replies would go too).
+        if !threaded && comments.get(&at).is_some_and(|c| c.threaded) {
+            return Err(EngineError::Other(crate::COMMENT_NOT_NOTE.into()));
+        }
         // Writing a note on a cell that has one edits it, as Excel's Edit Note does: the box, the
         // replies, the dates and who wrote it stay. A note replaces a comment and vice versa.
         if let Some(c) = comments.get_mut(&at).filter(|c| c.threaded == threaded) {

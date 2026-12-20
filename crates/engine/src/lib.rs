@@ -79,6 +79,9 @@ pub const COMMENT_COMMANDS: [&str; 4] = ["review.newComment", "review.replyComme
 /// Why a commenter may not write over or reply to a note (only people who can edit change notes).
 pub const NOTE_NOT_COMMENT: &str = "This cell has a note. Only people who can edit can change notes.";
 
+/// Why a note is not written on a cell holding a comment thread (it would replace the thread).
+pub const COMMENT_NOT_NOTE: &str = "This cell has a comment. Reply to it, or delete it before adding a note.";
+
 /// A top-level command that changed a workbook, for a host that shares edits with other copies of
 /// the same workbook (live editing): what ran, where it ran (the sheet and selection before it),
 /// and the workbook before and after it. Collected in [`Session::sync_log`] while that is `Some`.
