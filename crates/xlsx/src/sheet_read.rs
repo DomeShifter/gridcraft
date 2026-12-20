@@ -565,7 +565,7 @@ fn read_row(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, row: &El, it
         Some(items) => {
             // Room for the row's stored cells at once (a hint only: no row exists until a cell is
             // stored). A plain `<c/>` with the default style is blank, never stored: no room.
-            if cx.reuse_rows {
+            if true {
                 let stored = items
                     .iter()
                     .filter(|i| match i {
@@ -587,7 +587,7 @@ fn read_row(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, row: &El, it
             }
         }
         None => {
-            if cx.reuse_rows {
+            if true {
                 let stored = row.kids("c").filter(|c| may_store(cx, c)).count();
                 size_hint(sheet, r, stored);
             }
