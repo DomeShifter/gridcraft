@@ -82,6 +82,10 @@ pub const NOTE_NOT_COMMENT: &str = "This cell has a note. Only people who can ed
 /// Why a note is not written on a cell holding a comment thread (it would replace the thread).
 pub const COMMENT_NOT_NOTE: &str = "This cell has a comment. Reply to it, or delete it before adding a note.";
 
+/// Why a move is refused when it would land a note or a comment on a cell holding another comment
+/// thread (that thread, or the moved one, would be lost).
+pub const THREAD_IN_THE_WAY: &str = "A cell there has a comment. Move or delete that comment first.";
+
 /// A top-level command that changed a workbook, for a host that shares edits with other copies of
 /// the same workbook (live editing): what ran, where it ran (the sheet and selection before it),
 /// and the workbook before and after it. Collected in [`Session::sync_log`] while that is `Some`.
