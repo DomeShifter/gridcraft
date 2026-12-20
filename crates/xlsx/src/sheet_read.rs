@@ -610,7 +610,7 @@ thread_local! {
 /// duplicate or off-grid cell counted here, or a childless picture cell (`vm`, files write a
 /// `<v>` fallback) not counted, costs one slot or one list growth, nothing more.
 fn may_store(cx: &Ctx<'_>, c: &El) -> bool {
-    c.name == "c" && (!c.children.is_empty() || cx.style(c.attr_u32("s")) != StyleId::DEFAULT)
+    (!c.children.is_empty() || cx.style(c.attr_u32("s")) != StyleId::DEFAULT)
 }
 
 /// Tells the cell store how many cells row `r` will get (callers give it only with row reuse,
