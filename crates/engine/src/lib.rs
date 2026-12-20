@@ -73,6 +73,12 @@ pub type Result<T> = std::result::Result<T, EngineError>;
 /// Why an edit is refused while [`Session::read_only`] is on.
 pub const VIEW_ONLY: &str = "You can only view this spreadsheet. Ask its owner if you need to edit it.";
 
+/// The commands a view-only session that may comment ([`Session::comment_only`]) still runs.
+pub const COMMENT_COMMANDS: [&str; 4] = ["review.newComment", "review.replyComment", "review.resolveComment", "review.deleteComment"];
+
+/// Why a commenter may not write over or reply to a note (only people who can edit change notes).
+pub const NOTE_NOT_COMMENT: &str = "This cell has a note. Only people who can edit can change notes.";
+
 /// A top-level command that changed a workbook, for a host that shares edits with other copies of
 /// the same workbook (live editing): what ran, where it ran (the sheet and selection before it),
 /// and the workbook before and after it. Collected in [`Session::sync_log`] while that is `Some`.
@@ -536,6 +542,10 @@ pub struct Session {
     /// View only (a shared file the person may only view): commands that change a workbook are
     /// refused with [`VIEW_ONLY`], and no cell editor opens ([`Session::locked_cell_message`]).
     pub read_only: bool,
+    /// With [`Session::read_only`]: the person may comment (StarSheets' "Can comment"). The
+    /// comment commands ([`COMMENT_COMMANDS`]) then run; everything else that changes a workbook
+    /// is still refused, and they leave notes alone. Without `read_only` it changes nothing.
+    pub comment_only: bool,
     /// The steps the last successful `automate.runScript` or `macro.run` ran while a recorder was
     /// on, for the recorder to keep with that step (see [`record::Recorder::ran`]); taken by the
     /// recording hook.
@@ -635,6 +645,10 @@ impl Session {
     /// The warning an edit of `at` on `sheet` gets from sheet protection, or `None` when the edit
     /// is allowed. Front ends ask before opening an editor, so typing into a locked cell never
     /// leaves a draft that can't be entered (and so blocks saving).
+    /// A view-only session whose person may comment ([`Session::comment_only`]).
+    pub fn commenting(&self) -> bool {
+        self.read_only && self.comment_only
+    }
     pub fn locked_cell_message(&self, sheet: usize, at: CellRef) -> Option<String> {
         if self.read_only {
             return Some(VIEW_ONLY.to_string());
@@ -738,7 +752,7 @@ impl Session {
         if let Err(why) = (spec.enabled)(self) {
             return Err(EngineError::Disabled(id.to_string(), why));
         }
-        if self.read_only && spec.undoable {
+        if self.read_only && spec.undoable && !(self.comment_only && COMMENT_COMMANDS.contains(&id)) {
             return Err(EngineError::Disabled(id.to_string(), VIEW_ONLY.to_string()));
         }
         // A debugger whose undo group something else ended locks nothing any more (`macro.debug`

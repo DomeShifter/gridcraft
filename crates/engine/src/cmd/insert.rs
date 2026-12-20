@@ -184,10 +184,10 @@ pub fn specs() -> Vec<CommandSpec> {
             open_link
         ),
         cmd!("review.newNote", "New Note", ["Review", "Notes"], Some("Shift+F2"), "{cell?, text, author?}", has_doc, |s, p| comment(s, p, false)),
-        cmd!("review.newComment", "New Comment", ["Review", "Comments"], Some("Cmd+Shift+F2"), "{cell?, text, author?}", has_doc, |s, p| comment(
+        cmd!("review.newComment", "New Comment", ["Review", "Comments"], Some("Cmd+Shift+F2"), "{cell?, text, author?, date?}", has_doc, |s, p| comment(
             s, p, true
         )),
-        cmd!("review.replyComment", "Reply", [], None, "{cell?, text, author?}", has_doc, reply_comment),
+        cmd!("review.replyComment", "Reply", [], None, "{cell?, text, author?, date?: ISO 8601}", has_doc, reply_comment),
         cmd!("review.resolveComment", "Resolve Thread", [], None, "{cell?, resolved?: true}", has_doc, resolve_comment),
         cmd!("review.deleteComment", "Delete Comment", ["Review", "Comments"], None, "{cell?}", has_doc, delete_comment),
         cmd!("review.showNote", "Show/Hide Note", ["Review", "Notes"], None, "{cell?}", has_doc, show_note),
@@ -1474,8 +1474,15 @@ fn comment(s: &mut Session, p: &Json, threaded: bool) -> Result<Json> {
     let text = str_param(p, "text").unwrap_or("").to_string();
     let named = str_param(p, "author").map(str::to_string);
     let author = named.clone().unwrap_or_else(|| s.prefs.user_name.clone());
+    // A note keeps no dates (Excel's notes have none).
+    let date = if threaded { comment_date(p)? } else { None };
+    let commenting = s.commenting();
     edit(s, |cx| {
         let comments = &mut cx.sheet_mut(sheet)?.comments;
+        // Someone who may only comment never writes over a note.
+        if commenting && comments.get(&at).is_some_and(|c| !c.threaded) {
+            return Err(EngineError::Other(crate::NOTE_NOT_COMMENT.into()));
+        }
         // Writing a note on a cell that has one edits it, as Excel's Edit Note does: the box, the
         // replies, the dates and who wrote it stay. A note replaces a comment and vice versa.
         if let Some(c) = comments.get_mut(&at).filter(|c| c.threaded == threaded) {
@@ -1494,7 +1501,7 @@ fn comment(s: &mut Session, p: &Json, threaded: bool) -> Result<Json> {
                 threaded,
                 resolved: false,
                 visible: false,
-                dates: vec![],
+                dates: date.clone().into_iter().collect(),
                 note_box: None,
             },
         );
@@ -1502,13 +1509,36 @@ fn comment(s: &mut Session, p: &Json, threaded: bool) -> Result<Json> {
     })
 }
 
+/// The `date` a new comment or reply was written (ISO 8601, what the file's `dT` holds), checked
+/// with the xlsx writer's own rule; `None` when not given. A date the file could not keep is an
+/// error, never dropped quietly.
+fn comment_date(p: &Json) -> Result<Option<String>> {
+    match p.get("date") {
+        None | Some(Json::Null) => Ok(None),
+        Some(Json::String(d)) if gridcraft_xlsx::iso_datetime(d) => Ok(Some(d.clone())),
+        Some(_) => Err(EngineError::Other("A comment's date must be like 2026-12-20T09:12:00Z.".into())),
+    }
+}
+
 fn reply_comment(s: &mut Session, p: &Json) -> Result<Json> {
     let sheet = target_sheet(s, p)?;
     let at = cell_param_on(s, p, "cell", sheet)?.unwrap_or(s.doc()?.selection.active);
     let text = str_param(p, "text").unwrap_or("").to_string();
     let author = str_param(p, "author").map(str::to_string).unwrap_or_else(|| s.prefs.user_name.clone());
+    let date = comment_date(p)?;
+    let commenting = s.commenting();
     edit(s, |cx| {
         let c = cx.sheet_mut(sheet)?.comments.get_mut(&at).ok_or_else(|| EngineError::Other("There's no comment in this cell.".into()))?;
+        if commenting && !c.threaded {
+            return Err(EngineError::Other(crate::NOTE_NOT_COMMENT.into()));
+        }
+        // `dates[0]` is the thread, `dates[i + 1]` reply i (as the xlsx reader keeps them); the
+        // entries before it without a date stay empty, so no older entry gets this one's date.
+        if let Some(d) = date.clone() {
+            let at = c.replies.len() + 1;
+            c.dates.resize(at, String::new());
+            c.dates.push(d);
+        }
         c.replies.push((author.clone(), text.clone()));
         Ok(Json::Null)
     })
@@ -1529,8 +1559,10 @@ fn resolve_comment(s: &mut Session, p: &Json) -> Result<Json> {
 fn delete_comment(s: &mut Session, p: &Json) -> Result<Json> {
     let sheet = target_sheet(s, p)?;
     let ranges = target_ranges(s, p)?;
+    // Someone who may only comment deletes comments only: the notes in the range stay.
+    let commenting = s.commenting();
     edit(s, |cx| {
-        cx.sheet_mut(sheet)?.comments.retain(|c, _| !ranges.iter().any(|r| r.contains(*c)));
+        cx.sheet_mut(sheet)?.comments.retain(|c, v| !(ranges.iter().any(|r| r.contains(*c)) && (v.threaded || !commenting)));
         Ok(Json::Null)
     })
 }

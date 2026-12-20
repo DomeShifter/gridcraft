@@ -22,6 +22,8 @@ use crate::xml::{encode_xstring, esc, esc_attr, num, push_a1, push_u64};
 mod parts;
 mod rules;
 
+pub use parts::iso_datetime;
+
 pub(crate) use parts::password_attrs;
 pub(crate) use parts::GRID_SIZE_EXT_URI;
 use parts::{autofilter_xml, comments_xml, protected_ranges_xml, table_columns, table_name, table_xml, thread_ids, threaded_xml, vml_xml};

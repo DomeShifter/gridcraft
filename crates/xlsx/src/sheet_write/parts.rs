@@ -297,8 +297,9 @@ pub(super) fn comments_xml(sheet: &Sheet, ids: &BTreeMap<CellRef, Vec<String>>) 
 }
 
 /// `2024-05-01T09:30:00` with optional fraction and zone: what `dT` (xsd:dateTime) accepts.
-/// Anything else is left out rather than written into the file.
-fn iso_datetime(d: &str) -> bool {
+/// Anything else is left out rather than written into the file. The engine checks a new comment's
+/// date with it too, so a date it keeps is one the file gets.
+pub fn iso_datetime(d: &str) -> bool {
     let b = d.as_bytes();
     let digits = |r: std::ops::Range<usize>| b.get(r).is_some_and(|s| s.iter().all(u8::is_ascii_digit));
     d.len() <= 40
