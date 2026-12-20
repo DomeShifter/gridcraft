@@ -56,14 +56,14 @@ const RELS: &str = r#"<Relationship Id="rIdS" Type="http://schemas.openxmlformat
 const STYLES: &str = r#"<?xml version="1.0"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="0.000"/></numFmts><fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><i/><sz val="9"/><name val="Arial"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFFF00"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="5"><xf/><xf fontId="1" applyFont="1"/><xf fillId="2" applyFill="1"/><xf numFmtId="164" applyNumberFormat="1"/><xf fontId="2" applyFont="1"><alignment horizontal="right"/></xf></cellXfs></styleSheet>"#;
 const SST: &str = r#"<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="2" uniqueCount="2"><si><t>shared one</t></si><si><r><t>shared </t></r><r><rPr><b/></rPr><t>two</t></r></si></sst>"#;
 
-fn package(rows: &[&str], after: &str) -> Vec<u8> {
+pub(super) fn package(rows: &[&str], after: &str) -> Vec<u8> {
     let body = format!("<sheetData>{}</sheetData>{after}", rows.concat());
     minimal(&body, &[("xl/styles.xml", STYLES), ("xl/sharedStrings.xml", SST)], RELS, "")
 }
 
 /// Asserts the rows parse to the same elements and children with and without the reused list,
 /// and that each row equals the same row parsed alone; returns the rows.
-fn same_rows(rows: &[&str]) -> Vec<(El, Vec<RowItem>)> {
+pub(super) fn same_rows(rows: &[&str]) -> Vec<(El, Vec<RowItem>)> {
     let xml = format!("<worksheet><sheetData>{}</sheetData></worksheet>", rows.concat());
     let reused = rows_with(&xml, true);
     assert_eq!(reused, rows_with(&xml, false), "reused list vs fresh lists");
@@ -79,7 +79,7 @@ fn same_rows(rows: &[&str]) -> Vec<(El, Vec<RowItem>)> {
 /// Reads the package with row reuse and with fresh rows; asserts the same warnings and the same
 /// workbook, cell by cell (values, formulas, styles), row heights, merged cells and as a whole.
 /// Returns the workbook and how many cells were compared.
-fn same_book(bytes: &[u8]) -> (Workbook, usize) {
+pub(super) fn same_book(bytes: &[u8]) -> (Workbook, usize) {
     let (a, ra) = read_xlsx(bytes).unwrap();
     let (b, rb) = read_xlsx_fresh_rows(bytes, ReadOptions::default()).unwrap();
     assert_eq!(ra.warnings, rb.warnings, "warnings");
@@ -99,12 +99,12 @@ fn same_book(bytes: &[u8]) -> (Workbook, usize) {
     (a, n)
 }
 
-fn at(a: &str) -> CellRef {
+pub(super) fn at(a: &str) -> CellRef {
     CellRef::parse(a).unwrap()
 }
 
 /// The cells of row `r` (1-based), as (A1, value, style).
-fn row_cells(wb: &Workbook, r: u32) -> Vec<(String, Value, StyleId)> {
+pub(super) fn row_cells(wb: &Workbook, r: u32) -> Vec<(String, Value, StyleId)> {
     wb.sheets[0].cells.iter().filter(|(p, _)| p.row + 1 == r).map(|(p, c)| (p.a1(), c.value.clone(), c.style)).collect()
 }
 

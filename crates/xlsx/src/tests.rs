@@ -3,6 +3,7 @@
 mod array_export;
 mod bare_cells;
 mod row_reuse;
+mod row_reuse_shapes;
 mod cellmetadata;
 mod chart_book_names;
 mod chart_bool_default;
