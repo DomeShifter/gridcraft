@@ -6367,7 +6367,6 @@ fn a_script_cannot_switch_windows() {
 mod comment_paste;
 mod comments;
 mod controls;
-mod thread_rule;
 mod equation;
 mod imports;
 mod macros;
@@ -6376,6 +6375,7 @@ mod python_cells;
 mod python_commands;
 mod python_files;
 mod seams;
+mod thread_rule;
 
 #[test]
 fn a_saved_workbook_keeps_its_values_until_an_edit_reaches_them() {
