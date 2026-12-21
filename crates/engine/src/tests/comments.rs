@@ -130,6 +130,8 @@ fn a_commenting_session_runs_the_comment_commands_and_nothing_else() {
             let before = s.doc().unwrap().wb.clone();
             s.read_only = true;
             s.comment_only = comment_only;
+            // The host's rule lets this commenter delete Ann's thread (thread_rule.rs tests refusals).
+            s.thread_rule = Some(std::sync::Arc::new(|_, _| Ok(())));
             let r = s.execute(id, params());
             let wb = &s.doc().unwrap().wb;
             if comment_only && commenter_may {
@@ -166,6 +168,7 @@ fn a_commenter_leaves_notes_alone() {
     let mut s = setup();
     s.read_only = true;
     s.comment_only = true;
+    s.thread_rule = Some(std::sync::Arc::new(|_, _| Ok(())));
     s.execute("review.deleteComment", json!({"range": "A1:B2"})).unwrap();
     assert_eq!(comment(&s, "A1").unwrap().text, "a note");
     assert!(comment(&s, "B2").is_none());

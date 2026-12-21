@@ -26,6 +26,7 @@ pub mod record;
 pub mod sample;
 pub mod selection;
 pub mod tables;
+pub mod thread_rule;
 pub mod windows;
 
 use std::sync::Arc;
@@ -506,6 +507,8 @@ pub enum UiRequest {
 /// the measure takes (egui's: see `theme::cell_text_width` in the UI crate).
 pub type TextWidth = Arc<dyn Fn(&str, &model::Font, bool) -> f32 + Send + Sync>;
 
+pub use thread_rule::{THREAD_DELETE_REFUSED, ThreadRule};
+
 #[derive(Default)]
 pub struct Session {
     docs: Vec<DocState>,
@@ -553,6 +556,12 @@ pub struct Session {
     /// comment commands ([`COMMENT_COMMANDS`]) then run; everything else that changes a workbook
     /// is still refused, and they leave notes alone. Without `read_only` it changes nothing.
     pub comment_only: bool,
+    /// Who may delete a comment thread (StarSheets card 400), set by the host: every top-level
+    /// command that would remove a thread (Delete Comment, Clear, deleting rows, Remove
+    /// Duplicates, a script…) asks it for each such thread, and one refusal undoes the whole
+    /// command ([`thread_rule`]). Without it a commenting session ([`Session::commenting`]) may
+    /// delete no thread at all; any other session deletes as before.
+    pub thread_rule: Option<ThreadRule>,
     /// The steps the last successful `automate.runScript` or `macro.run` ran while a recorder was
     /// on, for the recorder to keep with that step (see [`record::Recorder::ran`]); taken by the
     /// recording hook.
@@ -753,8 +762,17 @@ impl Session {
 
     /// Runs a command by id. Undoable commands record a history step when the workbook changed,
     /// unless an undo group is open on the document (the group then makes the step).
-    /// Panics inside commands are caught and reported; the workbook is restored.
+    /// Panics inside commands are caught and reported; the workbook is restored. A top-level
+    /// command that removes a comment thread the [`Session::thread_rule`] refuses changes nothing.
     pub fn execute(&mut self, id: &str, params: Json) -> Result<Json> {
+        if self.depth == 0 && (self.thread_rule.is_some() || self.commenting()) {
+            return thread_rule::execute_checked(self, id, params);
+        }
+        self.execute_unchecked(id, params)
+    }
+
+    /// [`Session::execute`] without the thread check.
+    fn execute_unchecked(&mut self, id: &str, params: Json) -> Result<Json> {
         let spec = find_command(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
         if let Err(why) = (spec.enabled)(self) {
             return Err(EngineError::Disabled(id.to_string(), why));

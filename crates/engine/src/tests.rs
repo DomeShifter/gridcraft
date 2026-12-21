@@ -6367,6 +6367,7 @@ fn a_script_cannot_switch_windows() {
 mod comment_paste;
 mod comments;
 mod controls;
+mod thread_rule;
 mod equation;
 mod imports;
 mod macros;
