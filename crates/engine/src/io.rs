@@ -578,6 +578,15 @@ fn csv(wb: &Workbook, sh: &Sheet, delimiter: u8) -> Result<Vec<u8>> {
 /// accented letters come out wrong. Our own reader takes it off again.
 pub const UTF8_MARK: &[u8] = b"\xEF\xBB\xBF";
 
+/// A document's name for a file made from it: without the ending of a file type we know, and only
+/// that ("Budget.xlsx" is "Budget", but "Budget 2.5" and "v1.2.final" stay whole).
+pub fn title_stem(title: &str) -> &str {
+    match title.rsplit_once('.') {
+        Some((stem, _)) if FileKind::from_path(title).is_some() => stem,
+        _ => title,
+    }
+}
+
 /// The active sheet as CSV of raw cell values, for automation: numbers at full precision, dates and
 /// times as ISO 8601, booleans `TRUE`/`FALSE`, errors as their text, text as stored. Save As CSV
 /// writes displayed text instead ([`save_bytes`]) and stays the default.

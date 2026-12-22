@@ -973,6 +973,26 @@ fn a_web_page_keeps_line_breaks_and_escapes_text() {
     assert_eq!(cells, ["one<br>two<br>three<br>four", "&lt;script&gt;alert(&quot;1&quot;)&lt;/script&gt;", "&lt;br&gt;"]);
 }
 
+#[test]
+fn only_a_known_ending_is_taken_off_a_title() {
+    for (title, stem) in [
+        ("Budget 2.5", "Budget 2.5"),
+        ("v1.2.final", "v1.2.final"),
+        ("Report.xlsx", "Report"),
+        ("Report.XLSX", "Report"),
+        ("Report.xlsx.xlsx", "Report.xlsx"),
+        (".hidden", ".hidden"),
+        ("a.b.csv", "a.b"),
+        ("Budget", "Budget"),
+        ("Ends with a dot.", "Ends with a dot."),
+        ("Żółć 東京 2.5", "Żółć 東京 2.5"),
+        ("Żółć 東京.ods", "Żółć 東京"),
+        ("", ""),
+    ] {
+        assert_eq!(title_stem(title), stem, "{title:?}");
+    }
+}
+
 /// `file.saveBytes` as the browser's download asks for it, and read back by our own Open.
 #[test]
 fn a_csv_with_a_byte_order_mark_reads_back_without_it() {

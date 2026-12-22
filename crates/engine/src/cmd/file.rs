@@ -153,10 +153,16 @@ fn save_as(s: &mut Session, p: &Json) -> Result<Json> {
     save(s, p)
 }
 
+/// The name of a file made from the document called `title`.
+fn export_name(title: &str, ext: &str) -> String {
+    let stem = crate::io::title_stem(title);
+    format!("{}.{ext}", if stem.is_empty() { "Book" } else { stem })
+}
+
 fn save_bytes(s: &mut Session, p: &Json) -> Result<Json> {
     let fmt = str_param(p, "format").unwrap_or("xlsx");
     let d = s.doc()?;
-    let name = format!("{}.{fmt}", std::path::Path::new(&d.display_title()).file_stem().and_then(|x| x.to_str()).unwrap_or("Book"));
+    let name = export_name(&d.display_title(), fmt);
     // The file name goes into a PivotChart's link to its PivotTable.
     let mut bytes = crate::io::save_bytes(&d.wb, &name)?;
     if fmt == "csv" && bool_param(p, "bom").unwrap_or(false) {
