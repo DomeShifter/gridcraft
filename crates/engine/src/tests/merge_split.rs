@@ -427,7 +427,7 @@ fn an_older_split_step_keeps_quoted_pieces_whole() {
     let split = json!({"command": "data.textToColumns", "params": {"range": "A1:A2", "delimiters": [","]}});
     s.execute("automate.newScript", json!({"name": "S", "commands": [split.clone()]})).unwrap();
     super::macros::put(&mut s, json!({"name": "M", "steps": [split]}));
-    for run in [("automate.runScript", json!({"name": "S", "trusted": true})), ("macro.run", json!({"name": "M"}))] {
+    for run in [("automate.runScript", json!({"name": "S", "trusted": true})), ("macro.run", json!({"name": "M", "overwrite": true}))] {
         text(&mut s, "A1", "\"Smith, J\",5");
         text(&mut s, "A2", "\"Lee, K\"");
         s.execute(run.0, run.1).unwrap();

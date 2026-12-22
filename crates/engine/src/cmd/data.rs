@@ -106,7 +106,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Text to Columns",
             ["Data", "Data Tools"],
             None,
-            "{range?, delimiters?: [\",\", \"\\t\", \" \", \";\"], other?: \"|\", fixedWidths?: [5, 10], treatConsecutive?: bool, textQualifier?: \"\\\"\", destination?: \"B1\", overwrite?: bool (given: only typed text holding a delimiter is split, formulas stay, and false refuses to write over filled cells; with fixedWidths or destination, false refuses to write over filled cells or formulas), agreed?: the plan's `lost` (a yes to replacing just that)}",
+            "{range?, delimiters?: [\",\", \"\\t\", \" \", \";\"], other?: \"|\", fixedWidths?: [5, 10], treatConsecutive?: bool, textQualifier?: \"\\\"\", destination?: \"B1\", overwrite?: bool (given: only typed text holding a delimiter is split, formulas stay, and false refuses to write over filled cells; with fixedWidths or destination, false refuses to write over filled cells or formulas), agreed?: the plan's `lost` (a yes to replacing just that). With `overwrite` and no textQualifier, quotation marks are plain text; a macro or script step without `overwrite` keeps quoted pieces whole}",
             has_doc,
             text_to_columns
         ),
