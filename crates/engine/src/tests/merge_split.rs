@@ -270,3 +270,133 @@ fn a_piece_that_is_no_formula_is_kept_as_text_without_overwrite_too() {
     s.execute("data.textToColumns", json!({"range": "A1"})).unwrap();
     assert_eq!(v(&s, "B1"), Value::text("=SUM("));
 }
+
+#[test]
+fn ranges_that_overlap_are_not_merged() {
+    // Each block would be planned on the sheet as it was, and the second would clear what the
+    // first had just moved: with a lone value the sheet ended up empty, unasked.
+    for (cmd, range, cell) in [
+        ("home.mergeCells", "A2:A3,A1:A3", "A3"),
+        ("home.mergeCells", "A1:B2,A1:C3", "B2"),
+        ("home.mergeCells", "A1:A3,A2", "A3"),
+        ("home.mergeAcross", "B1:C1,A1:C1", "C1"),
+        ("home.mergeDown", "A2:A3,A1:A3", "A3"),
+        ("home.mergeCenter", "A2:A3,A1:A3", "A3"),
+    ] {
+        for p in [json!({"range": range}), json!({"range": range, "overwrite": false}), json!({"range": range, "overwrite": true})] {
+            let mut s = s();
+            set(&mut s, &[(cell, "lone")]);
+            let before = all(&s);
+            let e = s.execute(cmd, p.clone()).map_err(|e| e.to_string());
+            assert!(e.as_ref().is_err_and(|e| e.contains("overlap")), "{cmd} {p}: {e:?}");
+            assert!(all(&s) == before, "{cmd} {p}: a refusal changed the sheet");
+        }
+    }
+    // Ranges side by side are merged as before, and unmerging doesn't mind an overlap.
+    let mut s = s();
+    set(&mut s, &[("A2", "a"), ("B2", "b")]);
+    s.execute("home.mergeCells", json!({"range": "A1:A2,B1:B2", "overwrite": false})).unwrap();
+    assert_eq!((v(&s, "A1"), v(&s, "B1")), (Value::text("a"), Value::text("b")));
+    s.execute("home.unmergeCells", json!({"range": "A1:B1,A1:A2"})).unwrap();
+    assert!(merges(&s).is_empty());
+}
+
+/// A yes goes with what it was a yes to: anything else that would be lost is refused.
+#[test]
+fn a_yes_to_something_else_is_no_yes() {
+    for (cmd, range) in [("home.mergeCells", "A1:B1"), ("data.textToColumns", "A1")] {
+        let mut s = s();
+        text(&mut s, "A1", "x\ty");
+        set(&mut s, &[("B1", "mine")]);
+        let before = all(&s);
+        let r = s.execute(cmd, json!({"range": range, "overwrite": true, "agreed": "something else"}));
+        assert!(matches!(r, Err(EngineError::Confirm(_))), "{cmd}: {r:?}");
+        assert!(all(&s) == before, "{cmd}");
+    }
+}
+
+#[test]
+fn numbers_that_would_read_differently_stay_text() {
+    let mut s = s();
+    let pieces = [
+        "1234567890.123456789",
+        "1,234,567,890,123,456",
+        "$1234567890123456",
+        "-1234567890123456",
+        "00.50",
+        "$007",
+        "-007",
+        "007%",
+        "1E10",
+        "1e-3",
+        "+5",
+    ];
+    for (i, p) in pieces.iter().enumerate() {
+        text(&mut s, &format!("A{}", i + 1), &format!("x\t{p}"));
+    }
+    text(&mut s, "A20", "x\t0.123456789012345\t0.5\t$12.50\t1,234\t0\t-3");
+    s.execute("data.textToColumns", json!({"range": "A1:A20", "overwrite": false})).unwrap();
+    for (i, p) in pieces.iter().enumerate() {
+        assert_eq!(v(&s, &format!("B{}", i + 1)), Value::text(*p));
+    }
+    let numbers = ["B20", "C20", "D20", "E20", "F20", "G20"].map(|c| v(&s, c));
+    assert_eq!(numbers, [0.123456789012345, 0.5, 12.5, 1234.0, 0.0, -3.0].map(Value::number), "these say the same as numbers");
+}
+
+/// Steps without `overwrite` (written by hand, or recorded before it existed).
+fn steps() -> [(&'static str, Json); 3] {
+    [
+        ("home.mergeCells", json!({"range": "A1:B1"})),
+        ("data.textToColumns", json!({"range": "A1"})),
+        ("data.textToColumns", json!({"range": "A1", "fixedWidths": [1]})),
+    ]
+}
+
+#[test]
+fn a_macro_step_asks_by_the_same_rule() {
+    for (cmd, params) in steps() {
+        let mut s = s();
+        text(&mut s, "A1", "x\ty");
+        set(&mut s, &[("B1", "mine")]);
+        super::macros::put(&mut s, json!({"name": "M", "steps": [{"command": cmd, "params": params}]}));
+        let before = all(&s);
+        let r = s.execute("macro.run", json!({"name": "M"}));
+        assert!(matches!(r, Err(EngineError::Confirm(_))), "{cmd} {params}: {r:?}");
+        assert!(all(&s) == before, "{cmd} {params}");
+        // Overwriting is the yes.
+        s.execute("macro.run", json!({"name": "M", "overwrite": true})).unwrap();
+        assert!(all(&s) != before, "{cmd} {params}");
+    }
+    // A comment that would go out of sight, which the macro's own check of cells doesn't see.
+    let mut s = s();
+    set(&mut s, &[("A1", "x")]);
+    s.execute("review.newNote", json!({"cell": "B1", "text": "n", "author": "Ed"})).unwrap();
+    super::macros::put(&mut s, json!({"name": "M", "steps": [{"command": "home.mergeCells", "params": {"range": "A1:B1"}}]}));
+    let r = s.execute("macro.run", json!({"name": "M"}));
+    assert!(matches!(r, Err(EngineError::Confirm(_))), "{r:?}");
+    // A lone value is kept, without a question.
+    let mut s = super::s();
+    set(&mut s, &[("B1", "lone")]);
+    super::macros::put(&mut s, json!({"name": "M", "steps": [{"command": "home.mergeCells", "params": {"range": "A1:B1"}}]}));
+    s.execute("macro.run", json!({"name": "M", "overwrite": true})).unwrap();
+    assert_eq!(v(&s, "A1"), Value::text("lone"));
+}
+
+#[test]
+fn a_script_step_refuses_by_the_same_rule() {
+    for (cmd, params) in steps() {
+        let mut s = s();
+        text(&mut s, "A1", "x\ty");
+        set(&mut s, &[("B1", "mine")]);
+        // Recorded with a yes to something of that day: not a yes to whatever is there now.
+        let mut recorded = params.clone();
+        (recorded["overwrite"], recorded["agreed"]) = (json!(true), json!("that day"));
+        for (name, params) in [("S", params), ("Recorded", recorded)] {
+            s.execute("automate.newScript", json!({"name": name, "commands": [{"command": cmd, "params": params}]})).unwrap();
+            let before = all(&s);
+            let r = s.execute("automate.runScript", json!({"name": name, "trusted": true}));
+            assert!(matches!(r, Err(EngineError::Confirm(_))), "{cmd} {params}: {r:?}");
+            assert!(all(&s) == before, "{cmd} {params}");
+        }
+    }
+}
