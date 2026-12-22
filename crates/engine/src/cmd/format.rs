@@ -103,7 +103,15 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!("home.alignTop", "Top Align", ["Home", "Alignment"], None, "{range?}", has_doc, |s, p| valign(s, p, VAlign::Top)),
         cmd!("home.alignMiddle", "Middle Align", ["Home", "Alignment"], None, "{range?}", has_doc, |s, p| valign(s, p, VAlign::Center)),
         cmd!("home.alignBottom", "Bottom Align", ["Home", "Alignment"], None, "{range?}", has_doc, |s, p| valign(s, p, VAlign::Bottom)),
-        cmd!("home.wrapText", "Wrap Text", ["Home", "Alignment"], None, "{range?, on?, clip?} (clip: Google Sheets' Clip, one line cut off at the cell's edge; wrapping and clipping exclude each other)", has_doc, wrap_text),
+        cmd!(
+            "home.wrapText",
+            "Wrap Text",
+            ["Home", "Alignment"],
+            None,
+            "{range?, on?, clip?} (clip: Google Sheets' Clip, one line cut off at the cell's edge; wrapping and clipping exclude each other)",
+            has_doc,
+            wrap_text
+        ),
         cmd!("home.shrinkToFit", "Shrink to Fit", [], None, "{range?, on?}", has_doc, |s, p| toggle(
             s,
             p,
@@ -123,11 +131,43 @@ pub fn specs() -> Vec<CommandSpec> {
             has_doc,
             orientation
         ),
-        cmd!("home.mergeCenter", "Merge & Center", ["Home", "Alignment"], None, "{range?, moves?}", has_doc, |s, p| merge(s, p, "center")),
-        cmd!("home.mergeAcross", "Merge Across", ["Home", "Alignment"], None, "{range?, moves?}", has_doc, |s, p| merge(s, p, "across")),
+        cmd!(
+            "home.mergeCenter",
+            "Merge & Center",
+            ["Home", "Alignment"],
+            None,
+            "{range?, moves?, overwrite?: bool (given: each block keeps its first value and that value's comment, and false refuses to lose any other)}",
+            has_doc,
+            |s, p| merge(s, p, "center")
+        ),
+        cmd!(
+            "home.mergeAcross",
+            "Merge Across",
+            ["Home", "Alignment"],
+            None,
+            "{range?, moves?, overwrite?: bool (given: each block keeps its first value and that value's comment, and false refuses to lose any other)}",
+            has_doc,
+            |s, p| merge(s, p, "across")
+        ),
         // StarSheets: Google Sheets' "Merge vertically", each column of the selection on its own.
-        cmd!("home.mergeDown", "Merge Vertically", ["Home", "Alignment"], None, "{range?, moves?}", has_doc, |s, p| merge(s, p, "down")),
-        cmd!("home.mergeCells", "Merge Cells", ["Home", "Alignment"], None, "{range?, moves?}", has_doc, |s, p| merge(s, p, "cells")),
+        cmd!(
+            "home.mergeDown",
+            "Merge Vertically",
+            ["Home", "Alignment"],
+            None,
+            "{range?, moves?, overwrite?: bool (given: each block keeps its first value and that value's comment, and false refuses to lose any other)}",
+            has_doc,
+            |s, p| merge(s, p, "down")
+        ),
+        cmd!(
+            "home.mergeCells",
+            "Merge Cells",
+            ["Home", "Alignment"],
+            None,
+            "{range?, moves?, overwrite?: bool (given: each block keeps its first value and that value's comment, and false refuses to lose any other)}",
+            has_doc,
+            |s, p| merge(s, p, "cells")
+        ),
         cmd!("home.unmergeCells", "Unmerge Cells", ["Home", "Alignment"], None, "{range?}", has_doc, |s, p| merge(s, p, "unmerge")),
         // Number
         cmd!(
@@ -526,7 +566,12 @@ fn borders(s: &mut Session, p: &Json) -> Result<Json> {
                 });
                 // Which of this cell's edges the preset just drew (a new line on an edge).
                 let (was, now) = (cx.wb.styles.get(st).borders, cx.wb.styles.get(new).borders);
-                let drawn = [was.top != now.top && !now.top.is_none(), was.bottom != now.bottom && !now.bottom.is_none(), was.left != now.left && !now.left.is_none(), was.right != now.right && !now.right.is_none()];
+                let drawn = [
+                    was.top != now.top && !now.top.is_none(),
+                    was.bottom != now.bottom && !now.bottom.is_none(),
+                    was.left != now.left && !now.left.is_none(),
+                    was.right != now.right && !now.right.is_none(),
+                ];
                 cx.sheet_mut(sheet)?.set_style(c, new);
                 {
                     // A shared line can be stored on either cell. Selected cells are handled
@@ -654,6 +699,42 @@ fn orientation(s: &mut Session, p: &Json) -> Result<Json> {
     apply_style(s, p, |st| st.align.rotation = angle)
 }
 
+/// Moves the value (and comment) each block of a merge keeps into its top-left cell.
+fn keep_first(s: &mut Session, sheet: usize, plan: &MergePlan) -> Result<()> {
+    let selection = s.doc()?.selection.clone();
+    for (from, to) in &plan.moves {
+        // A comment already on the top-left cell stays there: the moved value's own one is left
+        // where it was instead of taking its place.
+        let left = s.doc()?.wb.sheet(sheet).filter(|sh| sh.comments.contains_key(to)).and_then(|sh| sh.comments.get(from)).cloned();
+        if left.is_some() {
+            edit(s, |cx| {
+                cx.sheet_mut(sheet)?.comments.remove(from);
+                Ok(())
+            })?;
+        }
+        s.execute("range.move", serde_json::json!({"range": from.a1(), "to": to.a1(), "sheet": sheet, "overwrite": true}))?;
+        if let Some(comment) = left {
+            edit(s, |cx| {
+                cx.sheet_mut(sheet)?.comments.insert(*from, comment);
+                Ok(())
+            })?;
+        }
+    }
+    s.doc_mut()?.selection = selection;
+    if plan.comment_moves.is_empty() {
+        return Ok(());
+    }
+    edit(s, |cx| {
+        let sh = cx.sheet_mut(sheet)?;
+        for (from, to) in &plan.comment_moves {
+            if let Some(comment) = sh.comments.remove(from) {
+                sh.comments.insert(*to, comment);
+            }
+        }
+        Ok(())
+    })
+}
+
 fn merge(s: &mut Session, p: &Json, how: &str) -> Result<Json> {
     let sheet = target_sheet(s, p)?;
     let ranges = target_ranges(s, p)?;
@@ -670,6 +751,16 @@ fn merge(s: &mut Session, p: &Json, how: &str) -> Result<Json> {
     }
     let how =
         if how == "center" && s.doc()?.wb.sheet(sheet).is_some_and(|sh| ranges.iter().all(|r| sh.merges.contains(r))) { "unmerge" } else { how };
+    // StarSheets card 413: with `overwrite` given, the merge works out for itself (`merge_plan`)
+    // which value and comment each block keeps, and `false` refuses to lose any of the others:
+    // also when it is replayed on a sheet somebody else has typed into since.
+    if let Some(overwrite) = bool_param(p, "overwrite").filter(|_| how != "unmerge") {
+        let plan = s.doc()?.wb.sheet(sheet).map(|sh| merge_plan(sh, &ranges, how)).unwrap_or_default();
+        if plan.loses() && !overwrite {
+            return Err(EngineError::Confirm(MERGE_LOSES.into()));
+        }
+        keep_first(s, sheet, &plan)?;
+    }
     edit(s, |cx| {
         let mut touched = Vec::new();
         // Areas whose merging changes: a merged cell blocks a dynamic array's spill.
@@ -865,10 +956,12 @@ fn decimals(s: &mut Session, p: &Json, delta: i32) -> Result<Json> {
 pub use gridcraft_model::points_to_chars;
 
 mod cell_styles;
+mod merge_plan;
 mod sizes;
 
 use cell_styles::cell_style;
 pub use cell_styles::{CELL_STYLE_NAMES, builtin_cell_style};
+pub use merge_plan::{MERGE_LOSES, MergePlan, merge_plan};
 pub use sizes::{approx_text_width, chars_to_points, wrap_text_width};
 use sizes::{autofit_cols, autofit_rows, col_width, default_width, hide, row_height};
 
