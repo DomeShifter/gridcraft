@@ -796,7 +796,7 @@ impl Machine {
     fn command(&mut self, s: &mut Session, path: &str, id: &str, params: &Json) -> std::result::Result<(), StepError> {
         let fail = |msg: String| StepError::new(path, Some(id), msg);
         // The policy sees the parameters the command will get, after tokens became A1 text.
-        let resolved = {
+        let mut resolved = {
             let wb = &s.doc().map_err(|e| fail(e.to_string()))?.wb;
             resolve::resolve_params(params, &self.env(wb)).map_err(|e| StepError::resolve(path, Some(id), e))?
         };
@@ -823,6 +823,8 @@ impl Machine {
             self.frames.clear();
             return Ok(());
         }
+        // The person said yes to writing over data (no guard), or this only finds out what to ask.
+        crate::cmd::format::step_params(id, &mut resolved, self.dry_run || self.guard.is_none());
         self.param_bytes = self.param_bytes.saturating_add(json_bytes(&resolved));
         if self.param_bytes > MAX_PARAM_BYTES {
             return Err(fail(format!(
@@ -856,7 +858,11 @@ impl Machine {
                 m @ UiRequest::Message(_) => s.ui_requests.push(m),
             }
         }
-        r.map_err(|e| fail(e.to_string()))?;
+        r.map_err(|e| {
+            // A merge or split that would lose something: a question under the rule ask.
+            let confirm = matches!(e, EngineError::Confirm(_)) && self.guard.as_ref().is_some_and(|g| g.ask);
+            StepError { confirm, ..fail(e.to_string()) }
+        })?;
         if writes {
             self.wrote_files.push(format!("step {path} ({id})"));
         }

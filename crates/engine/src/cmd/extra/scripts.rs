@@ -119,7 +119,9 @@ pub(super) fn run_script(s: &mut Session, p: &Json) -> Result<Json> {
         }
         let before = s.ui_requests.len();
         let wb_before = s.doc().ok().map(|d| (d.uid, d.wb.clone()));
-        let ran = s.execute(id, st["params"].clone());
+        let mut params = st["params"].clone();
+        crate::cmd::format::step_params(id, &mut params, false);
+        let ran = s.execute(id, params);
         // A step that asks the host to open a URL leaves the app: drop the request and stop.
         if s.ui_requests.get(before..).is_some_and(|new| new.iter().any(|r| matches!(r, crate::UiRequest::OpenUrl(_)))) {
             let mut i = 0;
