@@ -6376,6 +6376,7 @@ mod python_commands;
 mod python_files;
 mod seams;
 mod thread_rule;
+mod thread_rule_holes;
 
 #[test]
 fn a_saved_workbook_keeps_its_values_until_an_edit_reaches_them() {
