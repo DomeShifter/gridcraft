@@ -24,9 +24,9 @@ mod split_plan;
 mod tools;
 mod validation;
 
+pub use filter::{filter_colors, filter_values, show_filter_view, view_rows};
 pub(crate) use filter::{apply_filter, grow_autofilter};
 use filter::{clear_filter, create_filter_view, delete_filter_view, filter_by, filter_colors_cmd, reapply, toggle_filter, update_filter_view};
-pub use filter::{filter_colors, filter_values, show_filter_view, view_rows};
 use grouping::{detail, group, outline_settings, show_levels, subtotal};
 use sort::{quick_sort, sort};
 pub use split_plan::{SPLIT_MERGED, SPLIT_NO_ROOM, SPLIT_OVERWRITES, SplitPlan, split_plan};
@@ -106,7 +106,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Text to Columns",
             ["Data", "Data Tools"],
             None,
-            "{range?, delimiters?: [\",\", \"\\t\", \" \", \";\"], other?: \"|\", fixedWidths?: [5, 10], treatConsecutive?: bool, textQualifier?: \"\\\"\", destination?: \"B1\", overwrite?: bool (given: only typed text holding a delimiter is split, formulas stay, and false refuses to write over filled cells; not with fixedWidths, textQualifier or destination)}",
+            "{range?, delimiters?: [\",\", \"\\t\", \" \", \";\"], other?: \"|\", fixedWidths?: [5, 10], treatConsecutive?: bool, textQualifier?: \"\\\"\", destination?: \"B1\", overwrite?: bool (given: only typed text holding a delimiter is split, formulas stay, and false refuses to write over filled cells; with fixedWidths, textQualifier or destination, false refuses to write over filled cells or formulas), agreed?: the plan's `lost` (a yes to replacing just that)}",
             has_doc,
             text_to_columns
         ),

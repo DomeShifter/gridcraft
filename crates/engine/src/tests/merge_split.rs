@@ -259,8 +259,13 @@ fn a_plan_counts_and_a_split_with_nothing_to_split_changes_nothing() {
     let sh = s.doc().unwrap().wb.active().unwrap().clone();
     let by_comma = split_plan(&sh, RangeRef::parse("A:A").unwrap(), &[','], false);
     assert_eq!((by_comma.split, by_comma.formulas, by_comma.pieces.len()), (1, 1, 2));
-    // The options `overwrite` doesn't look at are refused, not ignored.
-    assert!(s.execute("data.textToColumns", json!({"range": "A1", "overwrite": true, "destination": "D1"})).is_err());
+    // The older options go by it too.
+    set(&mut s, &[("D1", "mine")]);
+    let to = |o: bool| json!({"range": "A2", "delimiters": [","], "destination": "D1", "overwrite": o});
+    assert!(matches!(s.execute("data.textToColumns", to(false)), Err(EngineError::Confirm(_))));
+    assert_eq!(v(&s, "D1"), Value::text("mine"));
+    s.execute("data.textToColumns", to(true)).unwrap();
+    assert_eq!((v(&s, "D1"), v(&s, "E1")), (Value::text("x"), Value::text("y")));
 }
 
 #[test]
@@ -312,6 +317,21 @@ fn a_yes_to_something_else_is_no_yes() {
         let r = s.execute(cmd, json!({"range": range, "overwrite": true, "agreed": "something else"}));
         assert!(matches!(r, Err(EngineError::Confirm(_))), "{cmd}: {r:?}");
         assert!(all(&s) == before, "{cmd}");
+        // The yes to just this works, until the cell holds something else or another one is filled.
+        let lost = |s: &Session| {
+            let sh = s.doc().unwrap().wb.active().unwrap().clone();
+            let r = [RangeRef::parse(range).unwrap()];
+            if cmd == "home.mergeCells" { merge_plan(&sh, &r, "cells").lost } else { split_plan(&sh, r[0], &['\t'], false).lost }
+        };
+        let agreed = lost(&s);
+        assert!(!agreed.is_empty() && agreed == lost(&s));
+        set(&mut s, &[("B1", "newer")]);
+        let r = s.execute(cmd, json!({"range": range, "overwrite": true, "agreed": agreed}));
+        assert!(matches!(r, Err(EngineError::Confirm(_))), "{cmd}: {r:?}");
+        assert_eq!(v(&s, "B1"), Value::text("newer"));
+        set(&mut s, &[("B1", "mine")]);
+        s.execute(cmd, json!({"range": range, "overwrite": true, "agreed": agreed})).unwrap();
+        assert_ne!(v(&s, "B1"), Value::text("mine"));
     }
 }
 

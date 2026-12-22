@@ -103,15 +103,7 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!("home.alignTop", "Top Align", ["Home", "Alignment"], None, "{range?}", has_doc, |s, p| valign(s, p, VAlign::Top)),
         cmd!("home.alignMiddle", "Middle Align", ["Home", "Alignment"], None, "{range?}", has_doc, |s, p| valign(s, p, VAlign::Center)),
         cmd!("home.alignBottom", "Bottom Align", ["Home", "Alignment"], None, "{range?}", has_doc, |s, p| valign(s, p, VAlign::Bottom)),
-        cmd!(
-            "home.wrapText",
-            "Wrap Text",
-            ["Home", "Alignment"],
-            None,
-            "{range?, on?, clip?} (clip: Google Sheets' Clip, one line cut off at the cell's edge; wrapping and clipping exclude each other)",
-            has_doc,
-            wrap_text
-        ),
+        cmd!("home.wrapText", "Wrap Text", ["Home", "Alignment"], None, "{range?, on?, clip?} (clip: Google Sheets' Clip, one line cut off at the cell's edge; wrapping and clipping exclude each other)", has_doc, wrap_text),
         cmd!("home.shrinkToFit", "Shrink to Fit", [], None, "{range?, on?}", has_doc, |s, p| toggle(
             s,
             p,
@@ -136,7 +128,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Merge & Center",
             ["Home", "Alignment"],
             None,
-            "{range?, moves?, overwrite?: bool (given: each block keeps its first value and that value's comment, and false refuses to lose any other)}",
+            "{range?, moves?, overwrite?: bool (given: each block keeps its first value and that value's comment, and false refuses to lose any other), agreed?: the plan's `lost` (a yes to losing just that)}",
             has_doc,
             |s, p| merge(s, p, "center")
         ),
@@ -145,7 +137,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Merge Across",
             ["Home", "Alignment"],
             None,
-            "{range?, moves?, overwrite?: bool (given: each block keeps its first value and that value's comment, and false refuses to lose any other)}",
+            "{range?, moves?, overwrite?: bool (given: each block keeps its first value and that value's comment, and false refuses to lose any other), agreed?: the plan's `lost` (a yes to losing just that)}",
             has_doc,
             |s, p| merge(s, p, "across")
         ),
@@ -155,7 +147,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Merge Vertically",
             ["Home", "Alignment"],
             None,
-            "{range?, moves?, overwrite?: bool (given: each block keeps its first value and that value's comment, and false refuses to lose any other)}",
+            "{range?, moves?, overwrite?: bool (given: each block keeps its first value and that value's comment, and false refuses to lose any other), agreed?: the plan's `lost` (a yes to losing just that)}",
             has_doc,
             |s, p| merge(s, p, "down")
         ),
@@ -164,7 +156,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Merge Cells",
             ["Home", "Alignment"],
             None,
-            "{range?, moves?, overwrite?: bool (given: each block keeps its first value and that value's comment, and false refuses to lose any other)}",
+            "{range?, moves?, overwrite?: bool (given: each block keeps its first value and that value's comment, and false refuses to lose any other), agreed?: the plan's `lost` (a yes to losing just that)}",
             has_doc,
             |s, p| merge(s, p, "cells")
         ),
@@ -566,12 +558,7 @@ fn borders(s: &mut Session, p: &Json) -> Result<Json> {
                 });
                 // Which of this cell's edges the preset just drew (a new line on an edge).
                 let (was, now) = (cx.wb.styles.get(st).borders, cx.wb.styles.get(new).borders);
-                let drawn = [
-                    was.top != now.top && !now.top.is_none(),
-                    was.bottom != now.bottom && !now.bottom.is_none(),
-                    was.left != now.left && !now.left.is_none(),
-                    was.right != now.right && !now.right.is_none(),
-                ];
+                let drawn = [was.top != now.top && !now.top.is_none(), was.bottom != now.bottom && !now.bottom.is_none(), was.left != now.left && !now.left.is_none(), was.right != now.right && !now.right.is_none()];
                 cx.sheet_mut(sheet)?.set_style(c, new);
                 {
                     // A shared line can be stored on either cell. Selected cells are handled
@@ -738,6 +725,9 @@ fn keep_first(s: &mut Session, sheet: usize, plan: &MergePlan) -> Result<()> {
 fn merge(s: &mut Session, p: &Json, how: &str) -> Result<Json> {
     let sheet = target_sheet(s, p)?;
     let ranges = target_ranges(s, p)?;
+    if how != "unmerge" && overlap(&ranges) {
+        return Err(EngineError::Other(MERGE_OVERLAP.into()));
+    }
     // StarSheets: `moves: [[from, to], …]` moves a block's lone value into its top-left cell
     // first, inside this command, so one Undo puts the value back where it was too.
     if let Some(moves) = p.get("moves").and_then(Json::as_array) {
@@ -756,7 +746,7 @@ fn merge(s: &mut Session, p: &Json, how: &str) -> Result<Json> {
     // also when it is replayed on a sheet somebody else has typed into since.
     if let Some(overwrite) = bool_param(p, "overwrite").filter(|_| how != "unmerge") {
         let plan = s.doc()?.wb.sheet(sheet).map(|sh| merge_plan(sh, &ranges, how)).unwrap_or_default();
-        if plan.loses() && !overwrite {
+        if !agreed(p, overwrite, &plan.lost) {
             return Err(EngineError::Confirm(MERGE_LOSES.into()));
         }
         keep_first(s, sheet, &plan)?;
@@ -961,7 +951,9 @@ mod sizes;
 
 use cell_styles::cell_style;
 pub use cell_styles::{CELL_STYLE_NAMES, builtin_cell_style};
-pub use merge_plan::{MERGE_LOSES, MergePlan, merge_plan};
+use merge_plan::overlap;
+pub(crate) use merge_plan::{Lost, agreed, step_params};
+pub use merge_plan::{MERGE_LOSES, MERGE_OVERLAP, MergePlan, merge_plan};
 pub use sizes::{approx_text_width, chars_to_points, wrap_text_width};
 use sizes::{autofit_cols, autofit_rows, col_width, default_width, hide, row_height};
 
