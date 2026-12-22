@@ -1,7 +1,9 @@
+use super::split_plan::{holds, split_plan_quoted, stays_text};
 use super::{
-    Cell, CellRef, EngineError, Json, RangeRef, Result, Session, bad, bool_param, cell_param_on, col_param, data_target, edit, guess_header, json,
-    ok, str_param, target_range, target_sheet,
+    Cell, CellRef, EngineError, Json, RangeRef, Result, SPLIT_OVERWRITES, Session, SplitPlan, bad, bool_param, cell_param_on, col_param, data_target, edit,
+    guess_header, json, ok, split_plan, str_param, target_range, target_sheet,
 };
+use crate::cmd::Ctx;
 
 // ---------------------------------------------------------------- tools
 
@@ -119,6 +121,17 @@ pub(super) fn text_to_columns(s: &mut Session, p: &Json) -> Result<Json> {
     let fixed: Option<Vec<usize>> =
         p.get("fixedWidths").and_then(Json::as_array).map(|a| a.iter().filter_map(|x| x.as_u64().map(|v| v as usize)).collect());
     let consecutive = bool_param(p, "treatConsecutive").unwrap_or(false);
+    let overwrite = bool_param(p, "overwrite");
+    if let Some(overwrite) = overwrite
+        && !["fixedWidths", "destination"].iter().any(|k| p.get(*k).is_some())
+    {
+        let plan = |sh| match str_param(p, "textQualifier") {
+            Some(q) => split_plan_quoted(sh, r, &delims, consecutive, q.chars().next().unwrap_or('"')),
+            None => split_plan(sh, r, &delims, consecutive),
+        };
+        let plan = s.doc()?.wb.sheet(sheet).map(plan).unwrap_or_default();
+        return split_kept(s, sheet, &plan, overwrite, p);
+    }
     let quote = str_param(p, "textQualifier").and_then(|q| q.chars().next()).unwrap_or('"');
     let dest = cell_param_on(s, p, "destination", sheet)?.unwrap_or(r.start);
     edit(s, |cx| {
@@ -145,16 +158,24 @@ pub(super) fn text_to_columns(s: &mut Session, p: &Json) -> Result<Json> {
                 out.push((CellRef::new(dest.row + i as u32, dest.col + j as u32), part));
             }
         }
+        // StarSheets card 414: `false` refuses here too. The split cells themselves only change when
+        // the pieces go over them, and then a formula among them would become fixed text.
+        let from = |c: CellRef| c.col == r.start.col && (r.start.row..=r.end.row).contains(&c.row);
+        let made = |c: CellRef| sh.spill.contains_key(&c) || sh.cell(c).is_some_and(|x| x.formula.is_some() || x.py.is_some());
+        if let Some(overwrite) = overwrite {
+            let mut lost = crate::cmd::format::Lost::default();
+            out.iter().map(|(c, _)| *c).filter(|c| holds(sh, *c) && (!from(*c) || made(*c))).for_each(|c| lost.content(sh, c));
+            if !crate::cmd::format::agreed(p, overwrite, &lost.sum()) {
+                return Err(EngineError::Confirm(SPLIT_OVERWRITES.into()));
+            }
+        }
         for (c, t) in out {
             let cell = match crate::cmd::edit::input_to_cell(&t, sheet, c, &mut cx.wb) {
+                _ if overwrite.is_some() && stays_text(&t) => Some(text_cell(cx, sheet, c, &t)),
                 Ok(cell) => cell,
-                // `=PY(…)` doesn't make a Python cell (that takes python.set): the piece is kept
-                // as text rather than lost.
-                Err(_) if gridcraft_model::python::is_py_formula(&t) => {
-                    let style = cx.wb.sheet(sheet).map(|sh| sh.style_id(c)).unwrap_or_default();
-                    Some(Cell { value: gridcraft_core::Value::text(t.as_str()), formula: None, style, py: None })
-                }
-                Err(_) => None,
+                // A piece that is no formula after all (`=SUM(`), or `=PY(…)`, which doesn't make a
+                // Python cell (that takes python.set), is kept as text rather than lost.
+                Err(_) => Some(text_cell(cx, sheet, c, &t)),
             };
             let shm = cx.sheet_mut(sheet)?;
             match cell {
@@ -168,6 +189,45 @@ pub(super) fn text_to_columns(s: &mut Session, p: &Json) -> Result<Json> {
         Ok(())
     })?;
     ok()
+}
+
+/// `text` as it is, in the cell's own style.
+fn text_cell(cx: &Ctx, sheet: usize, at: CellRef, text: &str) -> Cell {
+    let style = cx.wb.sheet(sheet).map(|sh| sh.style_id(at)).unwrap_or_default();
+    Cell { value: gridcraft_core::Value::text(text), formula: None, style, py: None }
+}
+
+/// Text to columns with `overwrite` given (StarSheets card 414): splits by [`split_plan`], which
+/// leaves formulas and text in one piece alone, and changes nothing at all when it can't, or when
+/// it would write over filled cells and `overwrite` is false.
+fn split_kept(s: &mut Session, sheet: usize, plan: &SplitPlan, overwrite: bool, p: &Json) -> Result<Json> {
+    if let Some(why) = plan.blocked {
+        return Err(EngineError::Other(why.into()));
+    }
+    if !crate::cmd::format::agreed(p, overwrite, &plan.lost) {
+        return Err(EngineError::Confirm(SPLIT_OVERWRITES.into()));
+    }
+    if plan.split > 0 {
+        edit(s, |cx| {
+            for (c, piece) in &plan.pieces {
+                let cell = if stays_text(piece) {
+                    Some(text_cell(cx, sheet, *c, piece))
+                } else {
+                    crate::cmd::edit::input_to_cell(piece, sheet, *c, &mut cx.wb).unwrap_or_else(|_| Some(text_cell(cx, sheet, *c, piece)))
+                };
+                let sh = cx.sheet_mut(sheet)?;
+                match cell {
+                    Some(cell) => sh.set_cell(*c, cell),
+                    None => {
+                        sh.remove_cell(*c);
+                    }
+                }
+                cx.touch(sheet, *c);
+            }
+            Ok(())
+        })?;
+    }
+    Ok(json!({"split": plan.split, "formulas": plan.formulas, "overwritten": plan.filled}))
 }
 
 pub(super) fn split_delimited(text: &str, delims: &[char], consecutive: bool, quote: char) -> Vec<String> {

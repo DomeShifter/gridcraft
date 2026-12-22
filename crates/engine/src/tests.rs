@@ -6370,6 +6370,7 @@ mod controls;
 mod equation;
 mod imports;
 mod macros;
+mod merge_split;
 mod objects;
 mod python_cells;
 mod python_commands;
