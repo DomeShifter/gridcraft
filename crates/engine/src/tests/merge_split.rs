@@ -114,6 +114,15 @@ fn a_comment_that_would_go_out_of_sight_is_asked_about_and_none_is_replaced() {
         assert_eq!((comment(&s, "A1"), comment(&s, "A2")), (a1, a2), "{kind}: both comments stay");
     }
 
+    // A comment on the empty top-left cell and a value without one: both stay in sight, so there
+    // is nothing to refuse.
+    let mut s = super::s();
+    s.execute("review.newNote", json!({"cell": "A1", "text": "on A1", "author": "Ed"})).unwrap();
+    set(&mut s, &[("A2", "lone")]);
+    done_and_undone(&mut s, "home.mergeCells", json!({"range": "A1:A2", "overwrite": false}));
+    assert_eq!(v(&s, "A1"), Value::text("lone"));
+    assert_eq!(comment(&s, "A1").map(|c| c.text), Some("on A1".into()));
+
     // Only a comment, on an empty cell: it moves to the merged cell, and the look of A1 stays.
     let mut s = super::s();
     s.execute("home.bold", json!({"range": "A1"})).unwrap();
@@ -186,8 +195,15 @@ fn splitting_over_filled_cells_is_refused_until_told_to() {
         done_and_undone(&mut s, "data.textToColumns", json!({"range": "A1", "overwrite": true}));
         assert_eq!(["A1", "B1", "C1"].map(|c| v(&s, c)), ["a", "b", "c"].map(Value::text), "{cell} {input}");
     }
-    // An empty piece would clear a filled cell: that counts too.
+    // Only a value spilled from a formula in another row is in the way: writing there would break
+    // that formula, so it counts.
     let mut s = s();
+    set(&mut s, &[("B1", "=SEQUENCE(2)")]);
+    text(&mut s, "A2", "a\tb");
+    assert_eq!(v(&s, "B2"), Value::number(2.0), "spilled from B1");
+    refused(&mut s, "data.textToColumns", "A1:A2");
+    // An empty piece would clear a filled cell: that counts too.
+    let mut s = super::s();
     text(&mut s, "A1", "a\t\tc");
     set(&mut s, &[("B1", "mine")]);
     refused(&mut s, "data.textToColumns", "A1");
