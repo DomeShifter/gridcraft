@@ -108,6 +108,26 @@ impl Debugger {
     fn executed(&self) -> u64 {
         self.machine.as_ref().map_or(0, |m| m.executed.saturating_sub(self.base))
     }
+
+    /// The run as it is now, for putting it back when what its next action did is refused as a
+    /// whole ([`crate::thread_rule`]). Its group token is for the group put back with it: only
+    /// one of the two copies may stay in the session.
+    pub(crate) fn copy(&self) -> Debugger {
+        Debugger {
+            name: self.name.clone(),
+            doc: self.doc,
+            machine: self.machine.clone(),
+            token: self.token.as_ref().map(|t| GroupToken { id: t.id, doc: t.doc }),
+            breakpoints: self.breakpoints.clone(),
+            only_listed: self.only_listed,
+            start: self.start.clone(),
+            paths: self.paths.clone(),
+            touched: self.touched.clone(),
+            base: self.base,
+            shifted: self.shifted,
+            view: self.view.clone(),
+        }
+    }
 }
 
 /// Each open workbook's uid and its current version, to see which ones a step changes.

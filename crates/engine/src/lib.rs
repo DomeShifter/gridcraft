@@ -559,7 +559,7 @@ pub struct Session {
     /// Who may delete a comment thread (StarSheets card 400), set by the host: every top-level
     /// command that would remove a thread (Delete Comment, Clear, deleting rows, Remove
     /// Duplicates, a script…) asks it for each such thread, and one refusal undoes the whole
-    /// command ([`thread_rule`]). Without it a commenting session ([`Session::commenting`]) may
+    /// command; Undo and Redo keep such threads instead ([`thread_rule`]). Without it a commenting session ([`Session::commenting`]) may
     /// delete no thread at all; any other session deletes as before.
     pub thread_rule: Option<ThreadRule>,
     /// The steps the last successful `automate.runScript` or `macro.run` ran while a recorder was
@@ -763,7 +763,8 @@ impl Session {
     /// Runs a command by id. Undoable commands record a history step when the workbook changed,
     /// unless an undo group is open on the document (the group then makes the step).
     /// Panics inside commands are caught and reported; the workbook is restored. A top-level
-    /// command that removes a comment thread the [`Session::thread_rule`] refuses changes nothing.
+    /// command that removes a comment thread the [`Session::thread_rule`] refuses changes nothing
+    /// (Undo and Redo keep the thread and do the rest).
     pub fn execute(&mut self, id: &str, params: Json) -> Result<Json> {
         if self.depth == 0 && (self.thread_rule.is_some() || self.commenting()) {
             return thread_rule::execute_checked(self, id, params);
