@@ -1,6 +1,6 @@
-use super::split_plan::{holds, stays_text};
+use super::split_plan::{holds, split_plan_quoted, stays_text};
 use super::{
-    Cell, CellRef, EngineError, Json, RangeRef, Result, SPLIT_OVERWRITES, Session, bad, bool_param, cell_param_on, col_param, data_target, edit,
+    Cell, CellRef, EngineError, Json, RangeRef, Result, SPLIT_OVERWRITES, Session, SplitPlan, bad, bool_param, cell_param_on, col_param, data_target, edit,
     guess_header, json, ok, split_plan, str_param, target_range, target_sheet,
 };
 use crate::cmd::Ctx;
@@ -123,9 +123,14 @@ pub(super) fn text_to_columns(s: &mut Session, p: &Json) -> Result<Json> {
     let consecutive = bool_param(p, "treatConsecutive").unwrap_or(false);
     let overwrite = bool_param(p, "overwrite");
     if let Some(overwrite) = overwrite
-        && !["fixedWidths", "textQualifier", "destination"].iter().any(|k| p.get(*k).is_some())
+        && !["fixedWidths", "destination"].iter().any(|k| p.get(*k).is_some())
     {
-        return split_kept(s, sheet, r, &delims, consecutive, overwrite, p);
+        let plan = |sh| match str_param(p, "textQualifier") {
+            Some(q) => split_plan_quoted(sh, r, &delims, consecutive, q.chars().next().unwrap_or('"')),
+            None => split_plan(sh, r, &delims, consecutive),
+        };
+        let plan = s.doc()?.wb.sheet(sheet).map(plan).unwrap_or_default();
+        return split_kept(s, sheet, &plan, overwrite, p);
     }
     let quote = str_param(p, "textQualifier").and_then(|q| q.chars().next()).unwrap_or('"');
     let dest = cell_param_on(s, p, "destination", sheet)?.unwrap_or(r.start);
@@ -157,8 +162,12 @@ pub(super) fn text_to_columns(s: &mut Session, p: &Json) -> Result<Json> {
         // the pieces go over them, and then a formula among them would become fixed text.
         let from = |c: CellRef| c.col == r.start.col && (r.start.row..=r.end.row).contains(&c.row);
         let made = |c: CellRef| sh.spill.contains_key(&c) || sh.cell(c).is_some_and(|x| x.formula.is_some() || x.py.is_some());
-        if overwrite == Some(false) && out.iter().any(|(c, _)| holds(sh, *c) && (!from(*c) || made(*c))) {
-            return Err(EngineError::Confirm(SPLIT_OVERWRITES.into()));
+        if let Some(overwrite) = overwrite {
+            let mut lost = crate::cmd::format::Lost::default();
+            out.iter().map(|(c, _)| *c).filter(|c| holds(sh, *c) && (!from(*c) || made(*c))).for_each(|c| lost.content(sh, c));
+            if !crate::cmd::format::agreed(p, overwrite, &lost.sum()) {
+                return Err(EngineError::Confirm(SPLIT_OVERWRITES.into()));
+            }
         }
         for (c, t) in out {
             let cell = match crate::cmd::edit::input_to_cell(&t, sheet, c, &mut cx.wb) {
@@ -191,8 +200,7 @@ fn text_cell(cx: &Ctx, sheet: usize, at: CellRef, text: &str) -> Cell {
 /// Text to columns with `overwrite` given (StarSheets card 414): splits by [`split_plan`], which
 /// leaves formulas and text in one piece alone, and changes nothing at all when it can't, or when
 /// it would write over filled cells and `overwrite` is false.
-fn split_kept(s: &mut Session, sheet: usize, r: RangeRef, delims: &[char], consecutive: bool, overwrite: bool, p: &Json) -> Result<Json> {
-    let plan = s.doc()?.wb.sheet(sheet).map(|sh| split_plan(sh, r, delims, consecutive)).unwrap_or_default();
+fn split_kept(s: &mut Session, sheet: usize, plan: &SplitPlan, overwrite: bool, p: &Json) -> Result<Json> {
     if let Some(why) = plan.blocked {
         return Err(EngineError::Other(why.into()));
     }

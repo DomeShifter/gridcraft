@@ -78,6 +78,13 @@ pub(crate) fn step_params(id: &str, p: &mut serde_json::Value, yes: bool) {
         *p = serde_json::json!({});
     }
     let Some(o) = p.as_object_mut() else { return };
+    // Moves run before the plan is made and could write over a filled cell; the plan moves the
+    // value that is kept itself.
+    o.remove("moves");
+    // A split step from before `overwrite` keeps the pieces between quotation marks whole.
+    if id == "data.textToColumns" && !o.contains_key("overwrite") && !o.contains_key("textQualifier") {
+        o.insert("textQualifier".into(), "\"".into());
+    }
     if o.remove("agreed").is_some() {
         o.remove("overwrite");
     }

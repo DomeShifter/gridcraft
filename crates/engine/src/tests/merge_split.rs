@@ -420,3 +420,59 @@ fn a_script_step_refuses_by_the_same_rule() {
         }
     }
 }
+
+#[test]
+fn an_older_split_step_keeps_quoted_pieces_whole() {
+    let mut s = s();
+    let split = json!({"command": "data.textToColumns", "params": {"range": "A1:A2", "delimiters": [","]}});
+    s.execute("automate.newScript", json!({"name": "S", "commands": [split.clone()]})).unwrap();
+    super::macros::put(&mut s, json!({"name": "M", "steps": [split]}));
+    for run in [("automate.runScript", json!({"name": "S", "trusted": true})), ("macro.run", json!({"name": "M"}))] {
+        text(&mut s, "A1", "\"Smith, J\",5");
+        text(&mut s, "A2", "\"Lee, K\"");
+        s.execute(run.0, run.1).unwrap();
+        assert_eq!((v(&s, "A1"), v(&s, "B1")), (Value::text("Smith, J"), Value::number(5.0)), "{}", run.0);
+        assert_eq!((v(&s, "A2"), v(&s, "B2")), (Value::text("Lee, K"), Value::Empty), "{}", run.0);
+        s.execute("edit.undo", json!({})).unwrap();
+    }
+    // One recorded from the menu splits as the menu does, where quotation marks are only text.
+    let menu = json!([{"command": "data.textToColumns", "params": {"range": "A1", "delimiters": [","], "overwrite": false}}]);
+    s.execute("automate.newScript", json!({"name": "Menu", "commands": menu})).unwrap();
+    text(&mut s, "A1", "\"a,b\"");
+    s.execute("automate.runScript", json!({"name": "Menu", "trusted": true})).unwrap();
+    assert_eq!((v(&s, "A1"), v(&s, "B1")), (Value::text("\"a"), Value::text("b\"")));
+}
+
+#[test]
+fn a_recorded_merge_step_moves_nothing_over_a_filled_cell() {
+    let mut s = s();
+    let step = json!([{"command": "home.mergeCells", "params": {"range": "A1:A2", "moves": [["A2", "A1"]]}}]);
+    s.execute("automate.newScript", json!({"name": "S", "commands": step})).unwrap();
+    set(&mut s, &[("A2", "lone")]);
+    s.execute("automate.runScript", json!({"name": "S", "trusted": true})).unwrap();
+    assert_eq!(v(&s, "A1"), Value::text("lone"), "the lone value is still kept");
+    s.execute("edit.undo", json!({})).unwrap();
+    set(&mut s, &[("A1", "mine")]);
+    let before = all(&s);
+    let r = s.execute("automate.runScript", json!({"name": "S", "trusted": true}));
+    assert!(matches!(r, Err(EngineError::Confirm(_))), "{r:?}");
+    assert!(all(&s) == before);
+}
+
+#[test]
+fn a_yes_to_something_else_is_no_yes_with_the_older_options_either() {
+    for (k, x) in [("destination", json!("B1")), ("fixedWidths", json!([1])), ("textQualifier", json!("'"))] {
+        let mut s = s();
+        text(&mut s, "A1", "x\ty");
+        set(&mut s, &[("B1", "mine")]);
+        let before = all(&s);
+        let mut p = json!({"range": "A1", "overwrite": true, "agreed": "something else"});
+        p[k] = x;
+        let r = s.execute("data.textToColumns", p.clone());
+        assert!(matches!(r, Err(EngineError::Confirm(_))), "{k}: {r:?}");
+        assert!(all(&s) == before, "{k}");
+        p.as_object_mut().unwrap().remove("agreed");
+        s.execute("data.textToColumns", p).unwrap();
+        assert_ne!(v(&s, "B1"), Value::text("mine"), "{k}");
+    }
+}

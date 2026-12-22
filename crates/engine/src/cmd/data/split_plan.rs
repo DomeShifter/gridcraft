@@ -34,7 +34,13 @@ pub struct SplitPlan {
 
 /// What splitting the first column of `r` at any of `delims` does. Only typed text that holds a
 /// delimiter is split: numbers, dates and text in one piece are not read again, so they can't change.
+/// Quotation marks are part of the text and stay.
 pub fn split_plan(sh: &Sheet, r: RangeRef, delims: &[char], consecutive: bool) -> SplitPlan {
+    split_plan_quoted(sh, r, delims, consecutive, '\0')
+}
+
+/// [`split_plan`] where what stands between two `quote`s is one piece, without them.
+pub(super) fn split_plan_quoted(sh: &Sheet, r: RangeRef, delims: &[char], consecutive: bool, quote: char) -> SplitPlan {
     let mut plan = SplitPlan::default();
     let mut lost = Lost::default();
     let col = RangeRef::new(r.start, CellRef::new(r.end.row, r.start.col));
@@ -48,9 +54,8 @@ pub fn split_plan(sh: &Sheet, r: RangeRef, delims: &[char], consecutive: bool) -
         if sh.cell_pictures.contains_key(&at) {
             continue;
         }
-        // No text qualifier: quotation marks are part of the text and stay.
-        let pieces = split_delimited(text, delims, consecutive, '\0');
-        if pieces.len() < 2 {
+        let pieces = split_delimited(text, delims, consecutive, quote);
+        if pieces.len() < 2 && pieces.first().is_none_or(|p| **p == **text) {
             continue;
         }
         plan.split += 1;
