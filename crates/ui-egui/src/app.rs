@@ -17,7 +17,7 @@ mod editing;
 #[cfg(test)]
 pub(crate) use editing::{DRAFT_CODE_HIDDEN, DRAFT_SHEET_GONE};
 mod files;
-mod fonts;
+pub(crate) mod fonts;
 mod input;
 mod keys;
 mod prefs;
@@ -61,7 +61,7 @@ impl SheetApp {
             prepared_fonts: false,
             fonts_bound: Vec::new(),
             fonts_web_seen: 0,
-            fonts_seen: (0, 0),
+            fonts_seen: None,
             fonts_rebind: false,
             fonts_bound_next: None,
             fonts_han: None,
@@ -424,7 +424,7 @@ mod lifecycle_tests {
         // A new web face bumps the generation. The bound-family registry is process-wide and other
         // tests rebuild fonts in parallel, so this checks the app's own record of the change.
         crate::fonts::keep_families(Vec::new());
-        app.fonts_seen = (u64::MAX, u64::MAX);
+        app.fonts_seen = None;
         app.rebind_workbook_fonts(&ctx);
         assert!(app.fonts_rebind, "the new set is pending");
         assert!(app.fonts_bound_next.is_some(), "its families wait until egui has made the set live");
@@ -436,6 +436,39 @@ mod lifecycle_tests {
         let _ = ctx.run_logic(&egui::RawInput::default(), |ctx| app.logic(ctx));
         assert!(!app.fonts_rebind);
         assert!(app.fonts_bound_next.is_none(), "the new set's families are bound now");
+    }
+
+    #[test]
+    /// A workbook a host puts in place of an open one (live editing: someone else's paste, undo)
+    /// leaves `revision` as it was; the fonts it uses are bound all the same, and only once.
+    fn a_workbook_put_in_place_binds_its_fonts() {
+        let ctx = egui::Context::default();
+        let mut app = app();
+        // "Gone" is bound but no workbook uses it: looking again finds that out.
+        let look = |app: &mut SheetApp| {
+            app.fonts_bound = vec!["Gone".into()];
+            app.rebind_workbook_fonts(&ctx);
+            app.fonts_bound != ["Gone"]
+        };
+        // Tests running beside this one add web faces, which is a change too: look again then.
+        let quiet = |app: &mut SheetApp| loop {
+            let generation = crate::fonts::web_generation();
+            app.rebind_workbook_fonts(&ctx);
+            let looked = look(app);
+            if generation == crate::fonts::web_generation() {
+                return !looked;
+            }
+        };
+        assert!(quiet(&mut app), "nothing changed");
+        let d = app.session.active_mut().unwrap();
+        let revision = d.revision;
+        d.wb = std::sync::Arc::new((*d.wb).clone());
+        assert_eq!(d.revision, revision);
+        assert!(look(&mut app), "another workbook in its place");
+        assert!(quiet(&mut app));
+        app.session.new_workbook();
+        assert!(look(&mut app), "one more open file");
+        assert!(quiet(&mut app));
     }
 
     #[test]

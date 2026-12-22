@@ -1,5 +1,30 @@
+use std::sync::{Arc, Weak};
+
+use gridcraft_engine::DocState;
+use gridcraft_engine::model::Workbook;
+
 use super::{SheetApp, theme};
 use crate::fonts;
+
+/// The open workbooks, and the web faces there were, when their fonts were last bound.
+///
+/// A workbook is known by its address, not by `revision`, which a host that puts a workbook in
+/// place (live editing: someone else's paste, undo) does not raise. Every change goes through
+/// `Arc::make_mut` or puts a new `Arc` in place, and while the `Weak` is alive `make_mut` moves
+/// the workbook to a new address and the old one can't be reused.
+pub(crate) struct FontsSeen {
+    workbooks: Vec<(u64, Weak<Workbook>)>,
+    /// `fonts::web_generation`: a face a web host added since counts as a change too.
+    generation: u64,
+}
+
+impl FontsSeen {
+    fn matches(&self, docs: &[DocState]) -> bool {
+        self.generation == fonts::web_generation()
+            && self.workbooks.len() == docs.len()
+            && self.workbooks.iter().zip(docs).all(|((uid, wb), d)| *uid == d.uid && wb.as_ptr() == Arc::as_ptr(&d.wb))
+    }
+}
 
 impl SheetApp {
     /// Test-harness setup: mark a deterministic font set (see
@@ -15,7 +40,7 @@ impl SheetApp {
         self.fonts_bound_next = None;
         self.fonts_han = Some(theme::HanOrder::of(self.ui.language));
         self.fonts_bound = fonts::installed_among(&self.used_fonts());
-        self.fonts_seen = self.fonts_key();
+        self.fonts_seen = Some(self.fonts_now());
     }
 
     /// The font names the open workbooks use: every style's font plus the theme's heading/body
@@ -33,15 +58,12 @@ impl SheetApp {
         names
     }
 
-    /// The open workbooks' (uid, revision), folded: [`Self::used_fonts`] changes only with it.
-    fn fonts_key(&self) -> (u64, u64) {
-        let (uid, rev) = self
-            .session
-            .documents()
-            .iter()
-            .fold((0u64, 0u64), |(uid, rev), d| (uid.wrapping_mul(31).wrapping_add(d.uid), rev.wrapping_mul(31).wrapping_add(d.revision)));
-        // A face a web host added since counts as a change too.
-        (uid, rev.wrapping_add(fonts::web_generation().wrapping_mul(1_000_003)))
+    /// What [`Self::used_fonts`] is about to be read from.
+    fn fonts_now(&self) -> FontsSeen {
+        FontsSeen {
+            workbooks: self.session.documents().iter().map(|d| (d.uid, Arc::downgrade(&d.wb))).collect(),
+            generation: fonts::web_generation(),
+        }
     }
 
     /// Installs the text-width closure once, on the first frame.
@@ -94,7 +116,7 @@ impl SheetApp {
         self.fonts_set = true;
         // The rebuilt set has no workbook fonts yet: bind them again once it is active.
         self.fonts_bound.clear();
-        self.fonts_seen = (0, 0);
+        self.fonts_seen = None;
         // A rebind still waiting is superseded by this whole new set (it recorded its own bound).
         self.fonts_rebind = false;
         self.fonts_bound_next = None;
@@ -107,12 +129,11 @@ impl SheetApp {
     /// the active set (its bound families stay as they were), and the new families count as bound
     /// from the next frame (`apply_font_state`). Only when an open workbook changed.
     pub(super) fn rebind_workbook_fonts(&mut self, ctx: &egui::Context) {
-        let seen = self.fonts_key();
-        if seen == self.fonts_seen {
+        if self.fonts_seen.as_ref().is_some_and(|seen| seen.matches(self.session.documents())) {
             return;
         }
         let used = self.used_fonts();
-        self.fonts_seen = seen;
+        self.fonts_seen = Some(self.fonts_now());
         let generation = fonts::web_generation();
         // Compare the families there are faces for, not the raw list: every new style (a font
         // size change) repeats a name there, and rebuilding the font set skips a frame (a flash).

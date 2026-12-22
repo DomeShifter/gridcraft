@@ -357,9 +357,9 @@ pub struct SheetApp {
     fonts_bound: Vec<String>,
     /// The web-face generation (`fonts::web_generation`) the bound fonts were built with.
     fonts_web_seen: u64,
-    /// The open workbooks' (uid, revision), folded, that `fonts_bound` was computed for, so the
-    /// style tables are walked only when a workbook changes.
-    fonts_seen: (u64, u64),
+    /// The open workbooks that `fonts_bound` was computed for, so the style tables are walked
+    /// only when a workbook changes. `None`: bind again.
+    fonts_seen: Option<app::fonts::FontsSeen>,
     /// Set while a workbook-font change is pending activation (egui applies new definitions at
     /// the next pass). The frame still paints, in the font set that is active: the families the
     /// new set binds are recorded in `fonts_bound_next` and only become bound (`fonts::is_bound`)
