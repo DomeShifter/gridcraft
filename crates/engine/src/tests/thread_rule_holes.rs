@@ -218,6 +218,24 @@ fn someone_who_can_edit_undoes_as_before() {
     assert_eq!(s.doc().unwrap().wb, before);
 }
 
+#[test]
+fn a_kept_thread_reaches_the_sync_log_and_stays_inside_the_grid() {
+    let mut s = s();
+    Arc::make_mut(&mut s.doc_mut().unwrap().wb).sheet_mut(0).unwrap().grid_rows = Some(5);
+    commenter(&mut s);
+    new(&mut s, "B2", "Mine", BOB, Some(D1));
+    // Someone adds rows and comments on one of them.
+    Arc::make_mut(&mut s.doc_mut().unwrap().wb).sheet_mut(0).unwrap().grid_rows = Some(20);
+    arrives(&mut s, "review.newComment", json!({"cell": "A15", "text": "Ann's", "author": ANN, "date": D2}));
+    s.sync_log = Some(Vec::new());
+    s.execute("edit.undo", json!({})).unwrap();
+    assert!(thread(&s, "A15").is_some() && thread(&s, "B2").is_none());
+    let wb = &s.doc().unwrap().wb;
+    assert!(wb.sheets[0].row_count() >= 15, "the kept thread's row is on the sheet");
+    let step = s.sync_log.as_ref().unwrap().last().unwrap();
+    assert!(Arc::ptr_eq(&step.after, wb), "the step ends where the workbook is");
+}
+
 // ---------------------------------------------------------------- (3) a new display name
 
 #[test]
@@ -288,6 +306,29 @@ fn a_refused_command_leaves_the_recording_whole() {
     s.execute("cell.set", json!({"cell": "B3", "input": "last"})).unwrap();
     let steps: Vec<Json> = s.stop_recording().unwrap().steps.into_iter().map(|st| st.params["cell"].clone()).collect();
     assert_eq!(steps, [json!("B1"), json!("B3")]);
+    // A full recording counts the steps it had no room for: a refused one is none.
+    s.start_recording();
+    s.recorder.as_mut().unwrap().dropped = 3;
+    refused(&mut s, "home.deleteRows", json!({"rows": "2:2"}), "A2", OTHERS);
+    assert_eq!(s.recorder.as_ref().unwrap().dropped, 3);
+}
+
+#[test]
+fn a_refused_command_leaves_the_person_where_they_were() {
+    crate::register_test_command("test.looksAwayThenRemoves", |s, _| {
+        let d = s.doc_mut()?;
+        d.wb.set_active_sheet(1);
+        d.sheet_selections.clear();
+        Arc::make_mut(&mut d.wb).sheet_mut(0).unwrap().comments.clear();
+        Ok(Json::Null)
+    });
+    let mut s = guarded();
+    let d = s.doc_mut().unwrap();
+    Arc::make_mut(&mut d.wb).sheets.push(Arc::new(gridcraft_model::Sheet::blank("Other")));
+    d.sheet_selections = vec![crate::Selection::at(at("B7"))];
+    refused(&mut s, "test.looksAwayThenRemoves", json!({}), "A2", OTHERS);
+    let d = s.doc().unwrap();
+    assert_eq!((d.wb.active_sheet(), d.sheet_selections.len()), (0, 1));
 }
 
 #[test]
