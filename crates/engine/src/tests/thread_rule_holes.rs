@@ -438,6 +438,15 @@ fn the_rules_cost_with_5000_threads() {
             (v[v.len() / 4], v[v.len() / 2], v[v.len() * 3 / 4])
         };
         let (off, on) = (q(&mut times[0]), q(&mut times[1]));
-        println!("COST {id}: no rule {:.3} ms ({:.3}-{:.3}), rule {:.3} ms ({:.3}-{:.3}), +{:.3}", off.1, off.0, off.2, on.1, on.0, on.2, on.1 - off.1);
+        println!(
+            "COST {id}: no rule {:.3} ms ({:.3}-{:.3}), rule {:.3} ms ({:.3}-{:.3}), +{:.3}",
+            off.1,
+            off.0,
+            off.2,
+            on.1,
+            on.0,
+            on.2,
+            on.1 - off.1
+        );
     }
 }

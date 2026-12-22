@@ -60,8 +60,16 @@ impl Asker<'_> {
     }
     /// About one reply.
     fn ask_reply(&self, (author, text): &(String, String)) -> std::result::Result<(), String> {
-        let thread =
-            Comment { author: author.clone(), text: text.clone(), replies: Vec::new(), threaded: true, resolved: false, visible: false, dates: Vec::new(), note_box: None };
+        let thread = Comment {
+            author: author.clone(),
+            text: text.clone(),
+            replies: Vec::new(),
+            threaded: true,
+            resolved: false,
+            visible: false,
+            dates: Vec::new(),
+            note_box: None,
+        };
         self.ask(&thread)
     }
 }
@@ -111,7 +119,8 @@ fn twins(before: &Workbook, after: &Workbook) -> Vec<Option<usize>> {
     let mut out = vec![None; before.sheets.len()];
     for by_name in [false, true] {
         for (twin, sh) in out.iter_mut().zip(&before.sheets).filter(|(t, _)| t.is_none()) {
-            let found = after.sheets.iter().zip(&free).position(|(x, free)| *free && if by_name { x.name == sh.name } else { x.uid.get() == sh.uid.get() });
+            let found =
+                after.sheets.iter().zip(&free).position(|(x, free)| *free && if by_name { x.name == sh.name } else { x.uid.get() == sh.uid.get() });
             if let Some(i) = found {
                 free[i] = false;
                 *twin = Some(i);
@@ -228,7 +237,9 @@ fn refusal(before: &Workbook, after: &Workbook, edits: &[(String, Edit)], asker:
 /// `back` (what Undo or Redo brought back) with everything in the threads of `now` that the rule
 /// would not let this person delete: a thread `back` lacks goes in its cell of `now`; in one it
 /// has, another person's words and replies stay as they are in `now`. `None`: nothing to keep.
-/// `Err`: a thread has no place there, or keeping leaves the workbook as it was.
+/// `Err`: a thread has no place there, or keeping a thread or a reply leaves the workbook as it
+/// was. When only words would differ, the undone step is what changed them (each step changed
+/// something), so they go back as the step had them.
 fn keep(now: &Workbook, back: &Workbook, asker: &Asker) -> std::result::Result<Option<Workbook>, Kept> {
     let mut pairs = Pairs::new(now, back, &[]);
     // `back` may lack replies made since, or hold older words.
@@ -237,12 +248,13 @@ fn keep(now: &Workbook, back: &Workbook, asker: &Asker) -> std::result::Result<O
         key(x) == key(a) || begun(x) == begun(a) && (!begun(x).is_empty() || same_replies)
     });
     pairs.anywhere(|_, _| true);
-    let mut first: Option<Kept> = None;
+    let mut lost: Option<Kept> = None;
     let mut puts: Vec<(usize, CellRef, Comment)> = Vec::new();
     for (i, x) in pairs.before.iter().enumerate() {
         let Err(why) = asker.ask(x.c) else { continue };
         let kept = Kept { sheet: now.sheets[x.sheet].name.clone(), cell: x.cell, why };
-        let put = match pairs.to[i].map(|j| &pairs.after[j]) {
+        let old = pairs.to[i].map(|j| &pairs.after[j]);
+        let put = match old {
             Some(a) => (a.sheet, a.cell, merged(x.c, a.c, asker)),
             None => match pairs.twins[x.sheet].filter(|j| !back.sheets[*j].comments.contains_key(&x.cell)) {
                 Some(j) => (j, x.cell, Cow::Borrowed(x.c)),
@@ -251,10 +263,14 @@ fn keep(now: &Workbook, back: &Workbook, asker: &Asker) -> std::result::Result<O
         };
         if back.sheets[put.0].comments.get(&put.1) != Some(put.2.as_ref()) {
             puts.push((put.0, put.1, put.2.into_owned()));
-            first.get_or_insert(kept);
+            if !old.is_some_and(|a| holds_replies(x.c, a.c)) {
+                lost.get_or_insert(kept);
+            }
         }
     }
-    let Some(first) = first else { return Ok(None) };
+    if puts.is_empty() {
+        return Ok(None);
+    }
     let mut out = back.clone();
     for (sheet, cell, c) in puts {
         if let Some(sh) = out.sheet_mut(sheet) {
@@ -264,7 +280,7 @@ fn keep(now: &Workbook, back: &Workbook, asker: &Asker) -> std::result::Result<O
             }
         }
     }
-    if out == *now { Err(first) } else { Ok(Some(out)) }
+    if out != *now { Ok(Some(out)) } else { lost.map_or(Ok(None), Err) }
 }
 
 /// Thread `back` (an older or undone version of `now`) with what other people wrote in `now`.
@@ -289,7 +305,13 @@ fn merged<'a>(now: &Comment, back: &'a Comment, asker: &Asker) -> Cow<'a, Commen
     let mut dates: Vec<String> = std::iter::once(date(first, 0)).chain(replies.iter().map(|(_, d)| d.clone())).collect();
     // As they are written: no entry after the last known date.
     dates.truncate(dates.iter().rposition(|d| !d.is_empty()).map_or(0, |n| n + 1));
-    let out = Comment { author: first.author.clone(), text: first.text.clone(), replies: replies.into_iter().map(|(r, _)| r).collect(), dates, ..back.clone() };
+    let out = Comment {
+        author: first.author.clone(),
+        text: first.text.clone(),
+        replies: replies.into_iter().map(|(r, _)| r).collect(),
+        dates,
+        ..back.clone()
+    };
     if out == *back { Cow::Borrowed(back) } else { Cow::Owned(out) }
 }
 
