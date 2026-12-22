@@ -1,0 +1,84 @@
+//! Splitting text to columns without losing anything (StarSheets card 414): what each cell becomes,
+//! which cells stay as they are, and what stands in the way. The host asks with it before it
+//! splits, and `data.textToColumns` with `overwrite` splits by it.
+
+use gridcraft_core::{CellRef, MAX_COLS, RangeRef, Value};
+use gridcraft_model::Sheet;
+
+use super::tools::split_delimited;
+
+/// Why a split with `overwrite: false` is refused.
+pub const SPLIT_OVERWRITES: &str = "Splitting would write over cells that hold something.";
+/// Why a split into merged cells is refused.
+pub const SPLIT_MERGED: &str = "There are merged cells where the pieces would go. Unmerge them first.";
+/// Why a split past the last column is refused.
+pub const SPLIT_NO_ROOM: &str = "There aren't enough columns to the right for all the pieces.";
+
+/// What splitting the first column of a range does.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SplitPlan {
+    /// Each piece and its cell.
+    pub pieces: Vec<(CellRef, String)>,
+    /// Cells that are split.
+    pub split: usize,
+    /// Cells left as they are because a formula (or Python code) makes what they show.
+    pub formulas: usize,
+    /// Cells to the right that hold something and would be written over.
+    pub filled: usize,
+    /// Why the split can't be done at all.
+    pub blocked: Option<&'static str>,
+}
+
+/// What splitting the first column of `r` at any of `delims` does. Only typed text that holds a
+/// delimiter is split: numbers, dates and text in one piece are not read again, so they can't change.
+pub fn split_plan(sh: &Sheet, r: RangeRef, delims: &[char], consecutive: bool) -> SplitPlan {
+    let mut plan = SplitPlan::default();
+    let col = RangeRef::new(r.start, CellRef::new(r.end.row, r.start.col));
+    plan.formulas = sh.spill.range(col.start..=col.end).filter(|(c, _)| col.contains(**c) && !sh.cell(**c).is_some_and(|x| x.has_content())).count();
+    for (at, cell) in sh.cells.iter_range(col) {
+        if cell.formula.is_some() || cell.py.is_some() {
+            plan.formulas += 1;
+            continue;
+        }
+        let Value::Text(text) = &cell.value else { continue };
+        if sh.cell_pictures.contains_key(&at) {
+            continue;
+        }
+        // No text qualifier: quotation marks are part of the text and stay.
+        let pieces = split_delimited(text, delims, consecutive, '\0');
+        if pieces.len() < 2 {
+            continue;
+        }
+        plan.split += 1;
+        for (j, piece) in pieces.into_iter().enumerate() {
+            let c = CellRef::new(at.row, at.col.saturating_add(j as u32));
+            if c.col >= MAX_COLS {
+                plan.blocked = Some(SPLIT_NO_ROOM);
+                break;
+            }
+            if c != at {
+                if sh.merge_at(c).is_some_and(|m| !m.is_single()) {
+                    plan.blocked.get_or_insert(SPLIT_MERGED);
+                }
+                let held = sh.cell(c).is_some_and(|x| x.has_content())
+                    || sh.cell_pictures.contains_key(&c)
+                    || sh.spill.get(&c).is_some_and(|v| *v != Value::Empty);
+                plan.filled += usize::from(held);
+            }
+            plan.pieces.push((c, piece));
+        }
+    }
+    plan
+}
+
+/// Whether a piece is stored as the text it is, because typing it would change what it says: a
+/// leading zero, plus sign or apostrophe goes, digits past the fifteenth become zeros, and
+/// something like a formula would be worked out.
+pub(super) fn stays_text(piece: &str) -> bool {
+    let p = piece.trim();
+    let digits = p.strip_prefix(['+', '-']).unwrap_or(p);
+    let number = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
+    piece.starts_with('\'')
+        || crate::cmd::edit::is_formula_input(piece)
+        || (number && (p.starts_with('+') || digits.len() > 15 || (digits.len() > 1 && digits.starts_with('0'))))
+}
