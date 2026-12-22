@@ -124,6 +124,34 @@ fn a_copy_that_moves_into_the_deleted_cell_does_not_stand_in_for_it() {
 }
 
 #[test]
+fn a_thread_that_lost_a_reply_is_not_the_same_thread() {
+    // One command deletes the original and moves its copy, without Ann's reply, into its cell.
+    crate::register_test_command("test.swapsInTheCopy", |s, _| {
+        s.execute("review.deleteComment", json!({"cell": "A2"}))?;
+        s.execute("range.move", json!({"range": "C5", "to": "A2", "overwrite": true}))
+    });
+    // One command drops the replies where they are.
+    crate::register_test_command("test.dropsReplies", |s, _| {
+        let sheet = Arc::make_mut(&mut s.doc_mut()?.wb).sheet_mut(0).unwrap();
+        sheet.comments.get_mut(&at("A2")).unwrap().replies.clear();
+        Ok(Json::Null)
+    });
+    for id in ["test.swapsInTheCopy", "test.dropsReplies"] {
+        let mut s = s();
+        new(&mut s, "A2", "Is this right?", BOB, Some(D1));
+        copy_to(&mut s, "A2", "C5");
+        reply(&mut s, "A2", "No", ANN);
+        // Control: with every delete allowed, the command does take the reply away.
+        let mut free = super::s();
+        free.doc_mut().unwrap().wb = s.doc().unwrap().wb.clone();
+        free.execute(id, json!({})).unwrap();
+        assert_eq!(replies(&free, "A2"), [""; 0], "{id}");
+        s.thread_rule = Some(Arc::new(|c: &Comment, _| if c.replies.is_empty() { Ok(()) } else { Err(REPLIED.into()) }));
+        refused(&mut s, id, json!({}), "A2", REPLIED);
+    }
+}
+
+#[test]
 fn a_refusal_names_the_thread_that_would_go_not_its_copy() {
     let mut s = s();
     new(&mut s, "A2", "Is this right?", ANN, Some(D1));
@@ -191,6 +219,15 @@ fn an_undo_that_could_only_drop_someone_elses_words_is_refused() {
     s.execute("review.deleteComment", json!({"cell": "B2"})).unwrap();
     arrives(&mut s, "review.newComment", json!({"cell": "B2", "text": "Ann's", "author": ANN, "date": D2}));
     refused(&mut s, "edit.undo", json!({}), "B2", OTHERS);
+
+    // Nor when the same Undo takes back more: Bob's old thread would go without a word.
+    let mut s = super::s();
+    commenter(&mut s);
+    new(&mut s, "B2", "Mine", BOB, Some(D1));
+    s.execute("review.deleteComment", json!({"cell": "B2"})).unwrap();
+    new(&mut s, "D4", "Mine too", BOB, Some(D2));
+    arrives(&mut s, "review.newComment", json!({"cell": "B2", "text": "Ann's", "author": ANN, "date": D2}));
+    refused(&mut s, "edit.undo", json!({"steps": 2}), "B2", OTHERS);
 
     // The sheet Ann commented on is not in the older copy.
     let mut s = super::s();
@@ -398,6 +435,7 @@ fn the_rule_copies_no_history_for_a_query() {
 /// the_rules_cost -- --ignored --nocapture`.
 #[test]
 #[ignore = "a measurement, for a release build on an idle machine"]
+#[allow(clippy::disallowed_methods)] // reads the clock; never runs on wasm
 fn the_rules_cost_with_5000_threads() {
     let mut s = s();
     let sheet = Arc::make_mut(&mut s.doc_mut().unwrap().wb).sheet_mut(0).unwrap();

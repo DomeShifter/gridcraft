@@ -338,6 +338,8 @@ struct Before {
 impl Before {
     fn of(s: &Session) -> Option<Before> {
         let d = s.active()?;
+        #[cfg(test)]
+        crate::tests::HISTORY_COPIES.with(|n| n.set(n.get().saturating_add(1)));
         Some(Before {
             uid: d.uid,
             wb: d.wb.clone(),
