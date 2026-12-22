@@ -559,8 +559,9 @@ pub struct Session {
     /// Who may delete a comment thread (StarSheets card 400), set by the host: every top-level
     /// command that would remove a thread (Delete Comment, Clear, deleting rows, Remove
     /// Duplicates, a script…) asks it for each such thread, and one refusal undoes the whole
-    /// command; Undo and Redo keep such threads instead ([`thread_rule`]). Without it a commenting session ([`Session::commenting`]) may
-    /// delete no thread at all; any other session deletes as before.
+    /// command; Undo and Redo keep such threads instead ([`thread_rule`]). Without it a
+    /// commenting session ([`Session::commenting`]) may delete no thread at all; any other
+    /// session deletes as before.
     pub thread_rule: Option<ThreadRule>,
     /// The steps the last successful `automate.runScript` or `macro.run` ran while a recorder was
     /// on, for the recorder to keep with that step (see [`record::Recorder::ran`]); taken by the
