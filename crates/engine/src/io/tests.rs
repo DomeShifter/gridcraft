@@ -1,4 +1,5 @@
 use super::*;
+use crate::Session;
 
 fn book(rtl: bool, cells: &[(&str, gridcraft_core::Value, gridcraft_model::HAlign)]) -> Workbook {
     let mut wb = Workbook::new();
@@ -809,4 +810,185 @@ fn reading_a_fifo_is_refused_without_blocking() {
     let err = read_file(fifo.to_str().unwrap()).unwrap_err().to_string();
     assert!(err.contains("only regular files"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A page's table as rows of (text, rowspan, colspan), read from the `<td>`s.
+fn cells_of(html: &str) -> Vec<Vec<(String, u32, u32)>> {
+    let num = |tag: &str, key: &str| tag.split_once(&format!("{key}=\"")).and_then(|(_, v)| v.split_once('"')).map_or(1, |(n, _)| n.parse().unwrap());
+    html.split("<tr")
+        .skip(1)
+        .map(|tr| {
+            let tr = tr.split("</tr>").next().unwrap();
+            tr.split("<td ")
+                .skip(1)
+                .map(|td| {
+                    let (tag, rest) = td.split_once('>').unwrap();
+                    (rest.split("</td>").next().unwrap().to_string(), num(tag, "rowspan"), num(tag, "colspan"))
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn one(text: &str) -> (String, u32, u32) {
+    (text.to_string(), 1, 1)
+}
+
+/// A 4 × 4 block of "A1".."D4", without and then with a picture (the two kinds of page).
+fn both_kinds(change: impl Fn(&mut Session)) -> [String; 2] {
+    [false, true].map(|picture| {
+        let mut s = Session::new();
+        s.execute("file.new", serde_json::json!({})).unwrap();
+        for cell in RangeRef::parse("A1:D4").unwrap().iter() {
+            let a1 = cell.to_string();
+            s.execute("cell.set", serde_json::json!({"cell": a1, "input": a1})).unwrap();
+        }
+        change(&mut s);
+        let mut wb = (*s.doc().unwrap().wb).clone();
+        if picture {
+            wb.sheet_mut(0).unwrap().images = book_with_picture("A1", (0, 0)).sheet(0).unwrap().images.clone();
+        }
+        let html = to_html(&wb, 0).unwrap();
+        assert_eq!(html.contains("<img"), picture);
+        html
+    })
+}
+
+#[test]
+fn a_web_page_leaves_out_every_hidden_row_and_column() {
+    use serde_json::json;
+    type Case = (&'static str, fn(&mut Session), &'static [&'static str], &'static [u32]);
+    let cases: [Case; 6] = [
+        ("nothing hidden", |_| {}, &["A", "B", "C", "D"], &[1, 2, 3, 4]),
+        (
+            "by hand",
+            |s| {
+                s.execute("home.hideColumns", json!({"cols": "B:B"})).unwrap();
+                s.execute("home.hideRows", json!({"rows": "3:3"})).unwrap();
+            },
+            &["A", "C", "D"],
+            &[1, 2, 4],
+        ),
+        (
+            "the first and last column",
+            |s| {
+                s.execute("home.hideColumns", json!({"cols": "A:A"})).unwrap();
+                s.execute("home.hideColumns", json!({"cols": "D:D"})).unwrap();
+            },
+            &["B", "C"],
+            &[1, 2, 3, 4],
+        ),
+        (
+            "a collapsed group",
+            |s| {
+                s.execute("data.group", json!({"cols": "B:C"})).unwrap();
+                s.execute("data.hideDetail", json!({"cols": "B:C"})).unwrap();
+                s.execute("data.group", json!({"rows": "2:3"})).unwrap();
+                s.execute("data.hideDetail", json!({"rows": "2:3"})).unwrap();
+            },
+            &["A", "D"],
+            &[1, 4],
+        ),
+        (
+            "a filter",
+            |s| {
+                s.execute("data.filter", json!({"range": "A1:D4"})).unwrap();
+                s.execute("data.filterBy", json!({"column": "A", "values": ["A3"]})).unwrap();
+                s.execute("home.hideColumns", json!({"cols": "B:B"})).unwrap();
+            },
+            &["A", "C", "D"],
+            &[1, 3],
+        ),
+        (
+            "dragged to nothing",
+            |s| {
+                let wb = std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().wb);
+                let sh = wb.sheet_mut(0).unwrap();
+                sh.cols.insert(2, gridcraft_model::LineInfo { size: Some(0.0), ..Default::default() });
+                sh.rows.insert(1, gridcraft_model::LineInfo { size: Some(0.0), ..Default::default() });
+            },
+            &["A", "B", "D"],
+            &[1, 3, 4],
+        ),
+    ];
+    for (what, change, cols, rows) in cases {
+        let want: Vec<Vec<_>> = rows.iter().map(|r| cols.iter().map(|c| one(&format!("{c}{r}"))).collect()).collect();
+        for html in both_kinds(change) {
+            assert_eq!(cells_of(&html), want, "{what}");
+        }
+    }
+}
+
+#[test]
+fn a_merged_area_spans_only_what_is_shown_of_it() {
+    use serde_json::json;
+    let span = |t: &str, rows, cols| (t.to_string(), rows, cols);
+    // B1:C2 is one area; hidden: its second column, its first column, its first row, all of it.
+    let row = |n: u32, cols: &[&str]| -> Vec<(String, u32, u32)> { cols.iter().map(|c| one(&format!("{c}{n}"))).collect() };
+    let cases: [(&str, Option<&str>, Option<&str>, [Vec<(String, u32, u32)>; 2]); 5] = [
+        ("whole", None, None, [vec![one("A1"), span("B1", 2, 2), one("D1")], row(2, &["A", "D"])]),
+        ("second column", Some("C:C"), None, [vec![one("A1"), span("B1", 2, 1), one("D1")], row(2, &["A", "D"])]),
+        ("first column", Some("B:B"), None, [vec![one("A1"), span("B1", 2, 1), one("D1")], row(2, &["A", "D"])]),
+        ("first row", None, Some("1:1"), [vec![one("A2"), span("B1", 1, 2), one("D2")], row(3, &["A", "B", "C", "D"])]),
+        ("all of it", Some("B:C"), None, [row(1, &["A", "D"]), row(2, &["A", "D"])]),
+    ];
+    for (what, cols, rows, want) in cases {
+        let pages = both_kinds(|s| {
+            s.execute("home.mergeCells", json!({"range": "B1:C2"})).unwrap();
+            if let Some(c) = cols {
+                s.execute("home.hideColumns", json!({"cols": c})).unwrap();
+            }
+            if let Some(r) = rows {
+                s.execute("home.hideRows", json!({"rows": r})).unwrap();
+            }
+        });
+        for html in pages {
+            assert_eq!(cells_of(&html)[..2], want, "{what}");
+        }
+    }
+}
+
+/// A title over A1:C1 with nothing else in the sheet: hiding A leaves the title on the grid, in B1.
+#[test]
+fn a_merged_title_whose_own_column_is_hidden_is_kept() {
+    let mut wb = Workbook::new();
+    let sh = wb.sheet_mut(0).unwrap();
+    sh.set_value(CellRef::new(0, 0), gridcraft_core::Value::text("Title"));
+    sh.merges.push(RangeRef::parse("A1:C1").unwrap());
+    sh.cols.insert(0, gridcraft_model::LineInfo { hidden: true, ..Default::default() });
+    assert_eq!(cells_of(&to_html(&wb, 0).unwrap()), [vec![("Title".to_string(), 1, 2)]]);
+}
+
+#[test]
+fn a_web_page_keeps_line_breaks_and_escapes_text() {
+    let mut wb = Workbook::new();
+    let sh = wb.sheet_mut(0).unwrap();
+    sh.name = "a<b>".into();
+    for (row, text) in ["one\ntwo\r\nthree\rfour", "<script>alert(\"1\")</script>", "<br>"].iter().enumerate() {
+        sh.set_value(CellRef::new(row as u32, 0), gridcraft_core::Value::text(*text));
+    }
+    let html = to_html(&wb, 0).unwrap();
+    assert!(html.contains("<title>a&lt;b&gt;</title>"), "{html}");
+    let cells: Vec<String> = cells_of(&html).into_iter().map(|r| r[0].0.clone()).collect();
+    assert_eq!(cells, ["one<br>two<br>three<br>four", "&lt;script&gt;alert(&quot;1&quot;)&lt;/script&gt;", "&lt;br&gt;"]);
+}
+
+/// `file.saveBytes` as the browser's download asks for it, and read back by our own Open.
+#[test]
+fn a_csv_with_a_byte_order_mark_reads_back_without_it() {
+    use serde_json::json;
+    let bytes = |s: &mut Session, p| base64_decode(s.execute("file.saveBytes", p).unwrap()["base64"].as_str().unwrap()).unwrap();
+    let mut s = Session::new();
+    s.execute("file.new", json!({})).unwrap();
+    assert_eq!(bytes(&mut s, json!({"format": "csv", "bom": true})), UTF8_MARK, "an empty sheet");
+    assert_eq!(open_bytes("empty.csv", UTF8_MARK).unwrap().0.sheet(0).unwrap().used_range(), None);
+    s.execute("cell.set", json!({"cell": "A1", "input": "Zoë"})).unwrap();
+    let marked = bytes(&mut s, json!({"format": "csv", "bom": true}));
+    assert_eq!(marked, [UTF8_MARK, "Zoë\r\n".as_bytes()].concat());
+    assert_eq!(bytes(&mut s, json!({"format": "csv"})), "Zoë\r\n".as_bytes(), "only when asked for");
+    assert!(!bytes(&mut s, json!({"format": "html", "bom": true})).starts_with(UTF8_MARK), "only a CSV");
+    for as_text in [false, true] {
+        let (wb, _) = open_bytes_with("back.csv", &marked, None, as_text).unwrap();
+        assert_eq!(wb.sheet(0).unwrap().value(CellRef::new(0, 0)), gridcraft_core::Value::text("Zoë"));
+    }
 }

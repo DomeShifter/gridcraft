@@ -574,6 +574,10 @@ fn csv(wb: &Workbook, sh: &Sheet, delimiter: u8) -> Result<Vec<u8>> {
     .map_err(|e| EngineError::Other(e.to_string()))
 }
 
+/// A UTF-8 byte-order mark. Excel reads a CSV without one in the computer's old code page, so
+/// accented letters come out wrong. Our own reader takes it off again.
+pub const UTF8_MARK: &[u8] = b"\xEF\xBB\xBF";
+
 /// The active sheet as CSV of raw cell values, for automation: numbers at full precision, dates and
 /// times as ISO 8601, booleans `TRUE`/`FALSE`, errors as their text, text as stored. Save As CSV
 /// writes displayed text instead ([`save_bytes`]) and stays the default.
@@ -766,12 +770,61 @@ const HTML_EXPORT_MAX_ROWS: u32 = 100_001;
 /// tall, wide one) would otherwise be gigabytes of `<td></td>` before finishing (#2387).
 const HTML_EXPORT_MAX_CELLS: u64 = 4_000_000;
 
+/// Whether line `at` takes no room on the grid: hidden, or sized to nothing.
+fn gone(lines: &std::collections::BTreeMap<u32, gridcraft_model::LineInfo>, at: u32) -> bool {
+    lines.get(&at).is_some_and(is_gone)
+}
+
+fn is_gone(line: &gridcraft_model::LineInfo) -> bool {
+    line.hidden || line.size.is_some_and(|s| s <= 0.0)
+}
+
+/// A merged area as the web page shows it.
+struct ShownMerge {
+    area: RangeRef,
+    /// Its first cell that is on the screen, where its text goes.
+    first: CellRef,
+    /// How many of its rows and columns are on the screen.
+    rows: usize,
+    cols: usize,
+}
+
+impl ShownMerge {
+    /// `None` when all of it is hidden.
+    fn of(sh: &Sheet, area: RangeRef) -> Option<ShownMerge> {
+        let (rows, cols) = (sh.display_rows(), &sh.cols);
+        let row = (area.start.row..=area.end.row).find(|y| !gone(rows, *y))?;
+        let col = (area.start.col..=area.end.col).find(|x| !gone(cols, *x))?;
+        let hidden_rows = rows.range(area.start.row..=area.end.row).filter(|(_, l)| is_gone(l)).count();
+        let hidden_cols = cols.range(area.start.col..=area.end.col).filter(|(_, l)| is_gone(l)).count();
+        Some(ShownMerge {
+            area,
+            first: CellRef::new(row, col),
+            rows: area.height() as usize - hidden_rows,
+            cols: area.width() as usize - hidden_cols,
+        })
+    }
+}
+
 /// A sheet as a standalone HTML table (Save as Web Page). A sheet with pictures gets the sheet's
 /// own column widths and row heights so each picture and chart (inline SVG) can sit at its anchor.
+///
+/// Rows and columns that are not on the screen (hidden by hand, by a filter or by a collapsed
+/// group, or dragged to nothing) are left out, whatever the sheet holds. A merged area that crosses
+/// some of them spans what is left of it and shows its text there, as on the grid.
 pub fn to_html(wb: &Workbook, sheet: usize) -> Result<String> {
     let Some(sh) = wb.sheet(sheet) else { return Ok(String::new()) };
     let fixed = !(sh.images.is_empty() && sh.charts.is_empty());
-    let used = sh.used_range();
+    let mut used = sh.used_range();
+    let merges: Vec<ShownMerge> = sh.merges.iter().filter_map(|m| ShownMerge::of(sh, *m)).collect();
+    if let Some(r) = used.as_mut() {
+        // A merged area whose own cell is hidden shows its text in its first shown cell, which can
+        // be past the last cell with something in it.
+        let filled = *r;
+        for m in merges.iter().filter(|m| filled.contains(m.area.start)) {
+            *r = r.union(&RangeRef::new(m.first, m.first));
+        }
+    }
     let mut out = String::new();
     let _ = write!(
         out,
@@ -810,43 +863,30 @@ pub fn to_html(wb: &Workbook, sheet: usize) -> Result<String> {
         }
         if fixed {
             out.push_str("<colgroup>");
-            for col in (r.start.col..=r.end.col).filter(|&c| !sh.is_col_hidden(c)) {
+            for col in (r.start.col..=r.end.col).filter(|c| !gone(&sh.cols, *c)) {
                 let _ = write!(out, "<col style=\"width:{}px\">", sh.col_width(col));
             }
             out.push_str("</colgroup>");
         }
-        for row in r.start.row..=r.end.row {
-            if sh.is_row_hidden(row) {
-                continue;
-            }
+        for row in (r.start.row..=r.end.row).filter(|y| !gone(sh.display_rows(), *y)) {
             if fixed {
                 let _ = write!(out, "<tr style=\"height:{}px\">", sh.row_height(row));
             } else {
                 out.push_str("<tr>");
             }
-            for col in r.start.col..=r.end.col {
-                let c = CellRef::new(row, col);
-                if sh.merges.iter().any(|m| m.contains(c) && m.start != c) || (fixed && sh.is_col_hidden(col)) {
+            for col in (r.start.col..=r.end.col).filter(|x| !gone(&sh.cols, *x)) {
+                let here = CellRef::new(row, col);
+                let merge = merges.iter().find(|m| m.area.contains(here));
+                if merge.is_some_and(|m| m.first != here) {
                     continue;
                 }
+                let c = merge.map_or(here, |m| m.area.start);
                 let text = crate::display::cell_text(wb, sh, c);
                 let dir = CellDir::of(sh, c, &text);
                 let css = html_cell_css(wb, sh, c, dir);
-                let span = sh
-                    .merges
-                    .iter()
-                    .find(|m| m.start == c)
-                    .map(|m| {
-                        if fixed {
-                            let rows = (m.start.row..=m.end.row).filter(|&y| !sh.is_row_hidden(y)).count();
-                            let cols = (m.start.col..=m.end.col).filter(|&x| !sh.is_col_hidden(x)).count();
-                            format!(" rowspan=\"{rows}\" colspan=\"{cols}\"")
-                        } else {
-                            format!(" rowspan=\"{}\" colspan=\"{}\"", m.height(), m.width())
-                        }
-                    })
-                    .unwrap_or_default();
-                let _ = write!(out, "<td style=\"{css}\"{}{span}>{}</td>", dir.attr(), esc(&text));
+                let span = merge.map(|m| format!(" rowspan=\"{}\" colspan=\"{}\"", m.rows, m.cols)).unwrap_or_default();
+                let text = esc(&text).replace("\r\n", "<br>").replace(['\r', '\n'], "<br>");
+                let _ = write!(out, "<td style=\"{css}\"{}{span}>{text}</td>", dir.attr());
             }
             out.push_str("</tr>");
         }
