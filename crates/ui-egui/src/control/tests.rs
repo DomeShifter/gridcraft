@@ -1145,6 +1145,8 @@ fn a_draft_whose_sheet_is_deleted_is_dropped_with_a_message() {
         assert_eq!(inspected(&mut app, &ctx)["editor"], Json::Null, "python {python}");
         assert_eq!(a1(&app, "Other"), None, "python {python}: nothing lands on the sheet in its place");
         assert_eq!(app.message.as_ref().map(|m| m.1.as_str()), Some(crate::app::DRAFT_SHEET_GONE), "python {python}");
+        let text = if python { "1 + 1" } else { "42" };
+        assert_eq!(app.dropped_draft.take().map(|ed| ed.text).as_deref(), Some(text), "python {python}: the host gets what was typed");
     }
 }
 

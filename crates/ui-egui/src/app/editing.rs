@@ -244,7 +244,8 @@ impl SheetApp {
             Some(_) => None,
         };
         if let Some(why) = why {
-            self.editor = None;
+            // Hidden code is not handed out.
+            self.dropped_draft = self.editor.take().filter(|_| found.is_none());
             self.session.mode = gridcraft_engine::Mode::Ready;
             self.message = Some(("GridCraft".into(), why.into()));
             return;
@@ -269,6 +270,7 @@ impl SheetApp {
                 true
             }
             None => {
+                self.dropped_draft = Some(ed.clone());
                 self.message = Some(("GridCraft".into(), DRAFT_SHEET_GONE.into()));
                 false
             }

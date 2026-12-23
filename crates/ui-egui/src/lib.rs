@@ -327,6 +327,9 @@ pub struct SheetApp {
     pub backstage: Option<backstage::Backstage>,
     pub message: Option<(String, String)>,
     pub toast: Option<(String, f64)>,
+    /// The last cell draft dropped because its sheet was gone (`editor::EditState::sheet_in`), with its whole
+    /// text, for a host that says so in its own words: it takes this and replaces `message`.
+    pub dropped_draft: Option<editor::EditState>,
     /// Dismissible info bar under the ribbon (open-time notices).
     pub notice: Option<Notice>,
     pub services: Services,

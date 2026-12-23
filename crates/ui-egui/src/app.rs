@@ -39,6 +39,7 @@ impl SheetApp {
             dialog: None,
             backstage: None,
             message: None,
+            dropped_draft: None,
             toast: None,
             notice: None,
             services,
