@@ -92,7 +92,7 @@ fn hover_cursor(app: &SheetApp, ctx: &egui::Context, resp: &egui::Response, poin
     if let Some(h) = object_handle {
         ctx.set_cursor_icon(h.cursor(geo.rtl));
     } else if works {
-        ctx.set_cursor_icon(CursorIcon::PointingHand);
+        ctx.set_cursor_icon(CursorIcon::Default);
     } else if on_object {
         ctx.set_cursor_icon(CursorIcon::Move);
     } else if near_col_edge || (in_row_header && row_edge(geo, sh, p.y).is_some()) {
@@ -110,8 +110,8 @@ fn hover_cursor(app: &SheetApp, ctx: &egui::Context, resp: &egui::Response, poin
         && Tokens::get(ctx).sheets_marks
         && super::editor::sheets_dropdown_hit(sh, geo, geo.cell_at(sh, p)).is_some_and(|r| r.contains(p))
     {
-        // The ▾ of a drop-down cell opens its list on click: show that it is a button.
-        ctx.set_cursor_icon(CursorIcon::PointingHand);
+        // The ▾ of a drop-down cell opens its list on click: a button, so the arrow (a hand is for links).
+        ctx.set_cursor_icon(CursorIcon::Default);
     } else if in_cells {
         // Sheets shows the plain arrow over cells, not a cell cross.
         ctx.set_cursor_icon(CursorIcon::Default);

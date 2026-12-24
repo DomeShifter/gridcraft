@@ -486,7 +486,7 @@ pub fn status_bar(app: &mut SheetApp, ui: &mut Ui) {
                                 .selectable(false)
                                 .sense(Sense::click()),
                         );
-                        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(app.ui.language.tr("Click to copy"));
+                        let resp = resp.on_hover_text(app.ui.language.tr("Click to copy"));
                         if resp.clicked() {
                             ui.ctx().copy_text(value);
                         }
