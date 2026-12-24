@@ -168,7 +168,7 @@ pub fn editor(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog, confirm: &m
                 Some(p) => format!("Error at character {p}: {}", e.message),
                 None => e.message.clone(),
             };
-            ui.colored_label(t.danger, msg);
+            ui.add(egui::Label::new(egui::RichText::new(msg).color(t.danger)).selectable(true));
         }
         _ => {
             ui.label(egui::RichText::new("Preview").color(t.text_dim));
