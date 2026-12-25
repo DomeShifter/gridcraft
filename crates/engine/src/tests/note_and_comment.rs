@@ -183,6 +183,8 @@ fn note_and_comment_threads_that_look_the_same_have_their_own_ids() {
 #[test]
 fn note_and_comment_an_id_lasts_through_the_file_and_a_copy_gets_its_own() {
     let mut s = two_alike();
+    // Written in since: its id can't be worked out again from what it says now.
+    run(&mut s, "review.replyComment", json!({"cell": "B2", "text": "because", "author": "Ann"}));
     let ids = |wb: &gridcraft_model::Workbook| -> Vec<String> {
         wb.sheets
             .iter()
