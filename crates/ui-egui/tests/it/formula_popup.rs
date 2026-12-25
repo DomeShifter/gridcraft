@@ -273,3 +273,28 @@ fn argument_hint_shows_the_function_description() {
     let desc = texts.iter().find(|t| t.galley.text().contains("YM or YD")).expect("description with the units painted");
     assert!(desc.galley.rect.width() <= 400.0, "description wraps instead of widening the hint: {}", desc.galley.rect.width());
 }
+
+/// StarSheets 0157: a host that draws its own function help turns the hint off; the list of
+/// functions stays, and the hint is on unless a host says otherwise.
+#[test]
+fn the_argument_hint_can_be_turned_off_and_the_function_list_stays() {
+    assert!(gridcraft_ui_egui::UiState::default().function_hint);
+    let old: gridcraft_ui_egui::UiState = serde_json::from_str(r#"{"dark": true}"#).unwrap();
+    assert!(old.function_hint, "a ui.json written before the setting existed keeps it on");
+    for (on, text, shown) in [(true, "=SUM(", true), (false, "=SUM(", false), (false, "=SU", true)] {
+        let ctx = Context::default();
+        ctx.set_fonts(gridcraft_ui_egui::theme::pinned_font_definitions());
+        let mut session = Session::new();
+        session.new_workbook();
+        let mut app = crate::common::app(session);
+        app.ui.function_hint = on;
+        frames(&ctx, &mut app);
+        app.begin_edit(Some(text.into()), false);
+        if text == "=SU" {
+            app.editor.as_mut().unwrap().update_autocomplete(&["SUM".into(), "SUMIF".into()]);
+        }
+        frames(&ctx, &mut app);
+        assert_eq!(visible(&ctx, "gridcraft.cell_editor"), shown, "hint on: {on}, typed {text}");
+        assert_eq!(app.editor.as_ref().unwrap().text, text, "the edit is untouched");
+    }
+}

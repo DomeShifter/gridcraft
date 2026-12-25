@@ -1419,7 +1419,9 @@ fn show_editor_suggestions(ui: &mut egui::Ui, suggestion: EditorSuggestion<'_>) 
     // editor was allotted, not from its response: egui 0.37 gives every text field a
     // `spacing.interact_size.y` floor, so a one-line cell editor's response can reach below a short
     // cell and touch the visible quadrant even while the cell itself is hidden under a frozen row.
-    if mine && ui.max_rect().intersect(ui.clip_rect()).is_positive() && (!ed.autocomplete.is_empty() || ed.current_function().is_some()) {
+    // The argument hint only when the host doesn't draw its own (StarSheets 0157).
+    let hint = app.ui.function_hint && ed.current_function().is_some();
+    if mine && ui.max_rect().intersect(ui.clip_rect()).is_positive() && (!ed.autocomplete.is_empty() || hint) {
         let below = resp.rect.left_bottom() + vec2(0.0, 4.0);
         let language = app.ui.language;
         // Areas have their own clip rect: keep cell helpers inside the worksheet.
