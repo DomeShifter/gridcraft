@@ -1924,8 +1924,7 @@ fn add_cf(s: &mut Session, p: &Json) -> Result<Json> {
         "colorScale" if rule.get("stops").and_then(Json::as_array).is_some_and(|a| (2..=3).contains(&a.len())) => {
             let mut stops = Vec::new();
             for stop in rule.get("stops").and_then(Json::as_array).into_iter().flatten() {
-                let color = super::format::color_param(stop.get("color"))
-                    .ok_or_else(|| bad("home.conditionalFormat", "each colour-scale stop needs a colour"))?;
+                let color = super::format::color_param(stop.get("color")).ok_or_else(|| bad("home.conditionalFormat", "each colour-scale stop needs a colour"))?;
                 stops.push((value_kind(Some(stop), CfValueKind::Min), color));
             }
             CfRule::ColorScale { stops }
@@ -2035,9 +2034,7 @@ fn manage_cf(s: &mut Session, p: &Json) -> Result<Json> {
         return Ok(json!({"rules": list}));
     }
     let set = match (u32_param(p, "set"), p.get("cf")) {
-        (Some(i), Some(cf)) => {
-            Some((i as usize, serde_json::from_value::<CondFormat>(cf.clone()).map_err(|e| bad("home.manageRules", e.to_string()))?))
-        }
+        (Some(i), Some(cf)) => Some((i as usize, serde_json::from_value::<CondFormat>(cf.clone()).map_err(|e| bad("home.manageRules", e.to_string()))?)),
         (Some(_), None) => return Err(bad("home.manageRules", "`set` needs `cf`")),
         _ => None,
     };

@@ -9,8 +9,8 @@ use gridcraft_model::{
     Orientation, PageOrder, Sheet, SparklineKind, Style, Table, TotalsFn, Validation, ValidationKind, Workbook, default_icon_thresholds, icon_count,
 };
 
-use crate::FunctionInfo;
 use crate::drawing::{Obj, image_content_type, image_ext};
+use crate::FunctionInfo;
 use crate::fmla::text_to_file;
 use crate::styles::{color_attrs, dxf_id};
 use crate::tables::{paper_id, px_to_col_width, px_to_pt};
@@ -24,8 +24,8 @@ mod rules;
 
 pub use parts::{excel_dt, iso_datetime};
 
-pub(crate) use parts::GRID_SIZE_EXT_URI;
 pub(crate) use parts::password_attrs;
+pub(crate) use parts::GRID_SIZE_EXT_URI;
 use parts::{autofilter_xml, comments_xml, protected_ranges_xml, table_columns, table_name, table_xml, thread_ids, threaded_xml, vml_xml};
 use rules::{cf_rule_xml, solid_bar_id, validation_xml, x14_cfvo};
 
@@ -212,16 +212,7 @@ pub fn write_sheet(wb: &Workbook, si: usize, selected: bool, out: &mut Out) -> (
 
     write_sheet_data(
         &mut s,
-        SheetCellData {
-            workbook: wb,
-            index: si,
-            sheet,
-            overrides: &overrides,
-            extra: &extra,
-            dynamic: &dynamic,
-            google: &google,
-            placeholders: &placeholders,
-        },
+        SheetCellData { workbook: wb, index: si, sheet, overrides: &overrides, extra: &extra, dynamic: &dynamic, google: &google, placeholders: &placeholders },
         &sid,
         out,
     );
@@ -270,56 +261,11 @@ struct CellWriteInput<'a> {
 /// Sheets' own export saves it: `IFERROR(__xludf.DUMMYFUNCTION("<formula>"),<last result>)`, so
 /// Excel shows the result and the reader gets the formula back (StarSheets).
 const GOOGLE_ONLY: &[&str] = &[
-    "ARRAY_LITERAL",
-    "ARRAY_ROW",
-    "ARRAYFORMULA",
-    "QUERY",
-    "SORTN",
-    "SPLIT",
-    "REGEXMATCH",
-    "FLATTEN",
-    "JOIN",
-    "AVERAGE.WEIGHTED",
-    "MARGINOFERROR",
-    "ISDATE",
-    "IMCOTH",
-    "IMLOG",
-    "IMTANH",
-    "COUNTUNIQUE",
-    "ISBETWEEN",
-    "ISEMAIL",
-    "ISURL",
-    "ARRAY_CONSTRAIN",
-    "TO_DATE",
-    "TO_DOLLARS",
-    "TO_PERCENT",
-    "TO_PURE_NUMBER",
-    "TO_TEXT",
-    "EPOCHTODATE",
-    "SPARKLINE",
-    "IMAGE",
-    "GOOGLEFINANCE",
-    "GOOGLETRANSLATE",
-    "DETECTLANGUAGE",
-    "IMPORTRANGE",
-    "IMPORTDATA",
-    "IMPORTHTML",
-    "IMPORTXML",
-    "IMPORTFEED",
-    "CONTINUE",
-    "ADD",
-    "MINUS",
-    "MULTIPLY",
-    "DIVIDE",
-    "EQ",
-    "NE",
-    "GT",
-    "GTE",
-    "LT",
-    "LTE",
-    "UMINUS",
-    "UPLUS",
-    "UNARY_PERCENT",
+    "ARRAY_LITERAL", "ARRAY_ROW", "ARRAYFORMULA", "QUERY", "SORTN", "SPLIT", "REGEXMATCH", "FLATTEN", "JOIN", "AVERAGE.WEIGHTED", "MARGINOFERROR", "ISDATE",
+    "IMCOTH", "IMLOG", "IMTANH",
+    "COUNTUNIQUE", "ISBETWEEN", "ISEMAIL", "ISURL", "ARRAY_CONSTRAIN", "TO_DATE", "TO_DOLLARS", "TO_PERCENT", "TO_PURE_NUMBER", "TO_TEXT",
+    "EPOCHTODATE", "SPARKLINE", "IMAGE", "GOOGLEFINANCE", "GOOGLETRANSLATE", "DETECTLANGUAGE", "IMPORTRANGE", "IMPORTDATA", "IMPORTHTML", "IMPORTXML",
+    "IMPORTFEED", "CONTINUE", "ADD", "MINUS", "MULTIPLY", "DIVIDE", "EQ", "NE", "GT", "GTE", "LT", "LTE", "UMINUS", "UPLUS", "UNARY_PERCENT",
 ];
 
 /// Whether `f` must be saved in Google Sheets' export wrapper: it uses something only Google
@@ -943,9 +889,9 @@ fn write_cell(s: &mut String, input: CellWriteInput<'_>, sid: &dyn Fn(gridcraft_
         Value::Error(CellError::Circ) => Value::Number(0.0),
         // #SPILL! and #CALC! are not error codes of the file format (Excel refuses a file that
         // caches them); Excel itself caches them as #VALUE!. The Python errors are the same kind.
-        Value::Error(
-            CellError::Spill | CellError::Calc | CellError::Python | CellError::Busy | CellError::Timeout | CellError::Blocked | CellError::Parse,
-        ) => Value::Error(CellError::Value),
+        Value::Error(CellError::Spill | CellError::Calc | CellError::Python | CellError::Busy | CellError::Timeout | CellError::Blocked | CellError::Parse) => {
+            Value::Error(CellError::Value)
+        }
         v => v,
     };
     // A formula read with dynamic-array metadata keeps it, even where the shape analysis would

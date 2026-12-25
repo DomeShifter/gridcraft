@@ -189,9 +189,7 @@ fn mark_excel_regex(text: &str) -> Option<String> {
             None if c == b'"' || c == b'\'' => quote = Some(c),
             None => {
                 let after_name = i > 0 && (b[i - 1].is_ascii_alphanumeric() || matches!(b[i - 1], b'_' | b'.'));
-                if let Some((from, to, _)) = EXCEL_REGEX
-                    .iter()
-                    .find(|(from, ..)| !after_name && b.get(i..i + from.len()).is_some_and(|w| w.eq_ignore_ascii_case(from.as_bytes())))
+                if let Some((from, to, _)) = EXCEL_REGEX.iter().find(|(from, ..)| !after_name && b.get(i..i + from.len()).is_some_and(|w| w.eq_ignore_ascii_case(from.as_bytes())))
                 {
                     out.push_str(to);
                     i += from.len();
@@ -473,10 +471,7 @@ mod tests {
     #[test]
     fn excel_regex_functions_keep_excels_rules() {
         assert_eq!(from_file("_xlfn.REGEXEXTRACT(A1,\"(\\d+)x\")"), "REGEXEXTRACT(A1,\"(\\d+)x\",0)");
-        assert_eq!(
-            from_file("=_xlfn.REGEXREPLACE(A1,\"a\",\"b\")&_XLFN.regexextract(B1,\"c\",1)"),
-            "REGEXREPLACE(A1,\"a\",\"b\",0)&REGEXEXTRACT(B1,\"c\",1)"
-        );
+        assert_eq!(from_file("=_xlfn.REGEXREPLACE(A1,\"a\",\"b\")&_XLFN.regexextract(B1,\"c\",1)"), "REGEXREPLACE(A1,\"a\",\"b\",0)&REGEXEXTRACT(B1,\"c\",1)");
         assert_eq!(from_file("_xlfn.REGEXREPLACE(A1,\"a\",\"b\",2,1)"), "REGEXREPLACE(A1,\"a\",\"b\",2,1)");
         assert_eq!(from_file("IF(A1,_xlfn.REGEXEXTRACT(A1,\"x\"),\"\")"), "IF(A1,REGEXEXTRACT(A1,\"x\",0),\"\")");
         // Google's spelling, and the name inside text, are left alone.

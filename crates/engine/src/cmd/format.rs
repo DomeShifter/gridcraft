@@ -103,15 +103,7 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!("home.alignTop", "Top Align", ["Home", "Alignment"], None, "{range?}", has_doc, |s, p| valign(s, p, VAlign::Top)),
         cmd!("home.alignMiddle", "Middle Align", ["Home", "Alignment"], None, "{range?}", has_doc, |s, p| valign(s, p, VAlign::Center)),
         cmd!("home.alignBottom", "Bottom Align", ["Home", "Alignment"], None, "{range?}", has_doc, |s, p| valign(s, p, VAlign::Bottom)),
-        cmd!(
-            "home.wrapText",
-            "Wrap Text",
-            ["Home", "Alignment"],
-            None,
-            "{range?, on?, clip?} (clip: Google Sheets' Clip, one line cut off at the cell's edge; wrapping and clipping exclude each other)",
-            has_doc,
-            wrap_text
-        ),
+        cmd!("home.wrapText", "Wrap Text", ["Home", "Alignment"], None, "{range?, on?, clip?} (clip: Google Sheets' Clip, one line cut off at the cell's edge; wrapping and clipping exclude each other)", has_doc, wrap_text),
         cmd!("home.shrinkToFit", "Shrink to Fit", [], None, "{range?, on?}", has_doc, |s, p| toggle(
             s,
             p,
@@ -566,12 +558,7 @@ fn borders(s: &mut Session, p: &Json) -> Result<Json> {
                 });
                 // Which of this cell's edges the preset just drew (a new line on an edge).
                 let (was, now) = (cx.wb.styles.get(st).borders, cx.wb.styles.get(new).borders);
-                let drawn = [
-                    was.top != now.top && !now.top.is_none(),
-                    was.bottom != now.bottom && !now.bottom.is_none(),
-                    was.left != now.left && !now.left.is_none(),
-                    was.right != now.right && !now.right.is_none(),
-                ];
+                let drawn = [was.top != now.top && !now.top.is_none(), was.bottom != now.bottom && !now.bottom.is_none(), was.left != now.left && !now.left.is_none(), was.right != now.right && !now.right.is_none()];
                 cx.sheet_mut(sheet)?.set_style(c, new);
                 {
                     // A shared line can be stored on either cell. Selected cells are handled

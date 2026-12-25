@@ -209,17 +209,13 @@ fn too_many_bare_cells_in_one_row_are_refused_as_before() {
     body.push_str("</row></sheetData>");
     let (wb, warnings, _) = both(&package(&body));
     assert!(wb.is_ok());
-    assert!(
-        warnings.iter().any(|w| w.contains("is damaged") && w.contains("more than 1000000 elements") && w.contains("kept 1 rows")),
-        "{warnings:?}"
-    );
+    assert!(warnings.iter().any(|w| w.contains("is damaged") && w.contains("more than 1000000 elements") && w.contains("kept 1 rows")), "{warnings:?}");
 }
 
 #[test]
 fn formatted_bare_cells_under_a_dynamic_array_spill_read_the_same() {
     let meta = r#"<?xml version="1.0"?><metadata xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray"><metadataTypes count="1"><metadataType name="XLDAPR" minSupportedVersion="120000" copy="1" pasteAll="1" pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1" clearComments="1" assign="1" coerce="1" cellMeta="1"/></metadataTypes><futureMetadata name="XLDAPR" count="1"><bk><extLst><ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}"><xda:dynamicArrayProperties fDynamic="1" fCollapsed="0"/></ext></extLst></bk></futureMetadata><cellMetadata count="1"><bk><rc t="1" v="0"/></bk></cellMetadata></metadata>"#;
-    let rel =
-        r#"<Relationship Id="rIdM" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sheetMetadata" Target="metadata.xml"/>"#;
+    let rel = r#"<Relationship Id="rIdM" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sheetMetadata" Target="metadata.xml"/>"#;
     let body = r#"<sheetData><row r="1"><c r="A1" cm="1" s="1"><f t="array" ref="A1:A4">_xlfn.SEQUENCE(4)</f><v>1</v></c><c r="B1" s="2"/></row><row r="2"><c r="A2" s="2"/><c r="B2" s="2"/></row><row r="3"><c r="A3" s="3"><v>3</v></c></row><row r="4"><c r="A4" s="4"/></row></sheetData>"#;
     let rels = format!("{STYLES_REL}{rel}");
     let bytes = minimal(body, &[("xl/styles.xml", STYLES), ("xl/metadata.xml", meta)], &rels, "");

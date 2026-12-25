@@ -474,7 +474,11 @@ impl CellStore {
                 None => BTreeMap::new(),
             };
             for (row, mut kept) in block {
-                let taken = if whole_rows { std::mem::take(&mut kept) } else { kept.take_cols(c0, c1) };
+                let taken = if whole_rows {
+                    std::mem::take(&mut kept)
+                } else {
+                    kept.take_cols(c0, c1)
+                };
                 if !kept.is_empty() {
                     band.rows.insert(row, kept);
                 }

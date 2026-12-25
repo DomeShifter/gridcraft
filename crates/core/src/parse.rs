@@ -56,15 +56,11 @@ pub fn number_separators() -> Option<(char, char)> {
 /// is always `,`, the decimal point `.`). Unchanged with the default separators.
 pub fn localize_number_text(text: &str) -> std::borrow::Cow<'_, str> {
     match number_separators() {
-        Some((decimal, group)) => text
-            .chars()
-            .map(|c| match c {
-                '.' => decimal,
-                ',' => group,
-                c => c,
-            })
-            .collect::<String>()
-            .into(),
+        Some((decimal, group)) => text.chars().map(|c| match c {
+            '.' => decimal,
+            ',' => group,
+            c => c,
+        }).collect::<String>().into(),
         None => text.into(),
     }
 }
@@ -86,14 +82,9 @@ pub fn parse_input(s: &str, sys: DateSystem) -> Parsed {
     // A decimal comma (or the host's decimal mark): "1.234,5" reads as 1234.5.
     if let Some((decimal, group)) = number_separators()
         && t.contains(decimal)
-        && t.chars()
-            .all(|c| c.is_ascii_digit() || c == decimal || c == group || c == ' ' || c == '\u{a0}' || c == '\u{202f}' || "+-%£€$eE".contains(c))
+        && t.chars().all(|c| c.is_ascii_digit() || c == decimal || c == group || c == ' ' || c == '\u{a0}' || c == '\u{202f}' || "+-%£€$eE".contains(c))
     {
-        let plain: String = t
-            .chars()
-            .filter(|c| *c != group && *c != ' ' && *c != '\u{a0}' && *c != '\u{202f}')
-            .map(|c| if c == decimal { '.' } else { c })
-            .collect();
+        let plain: String = t.chars().filter(|c| *c != group && *c != ' ' && *c != '\u{a0}' && *c != '\u{202f}').map(|c| if c == decimal { '.' } else { c }).collect();
         // With a decimal point and a group mark other than `,` ("1'234.56"), "1234.5" maps to
         // itself: reading it again would never end (a stack overflow). It is read below instead.
         if plain != t {

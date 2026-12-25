@@ -51,14 +51,7 @@ static WEB_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 /// from the next frame, cells set in `family` use it. Bold and italic pick the face as the roles do.
 pub fn add_web_face(family: &str, bold: bool, italic: bool, data: Vec<u8>) {
     let path = format!("web:{family}:{}{}", if bold { "b" } else { "" }, if italic { "i" } else { "" });
-    let face = Face {
-        family: family.to_string(),
-        names: vec![family.to_string()],
-        path: PathBuf::from(&path),
-        index: 0,
-        weight: if bold { 700.0 } else { 400.0 },
-        italic,
-    };
+    let face = Face { family: family.to_string(), names: vec![family.to_string()], path: PathBuf::from(&path), index: 0, weight: if bold { 700.0 } else { 400.0 }, italic };
     if let Ok(mut w) = web_faces().write() {
         w.0.retain(|f| f.path != face.path);
         w.0.push(face);

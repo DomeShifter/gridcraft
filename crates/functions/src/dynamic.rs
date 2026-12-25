@@ -1217,56 +1217,11 @@ pub(crate) fn specs() -> Vec<FnSpec> {
         f!("VSTACK", 1, VAR, Lookup, A, "VSTACK(array1, [array2], ...)", "Stacks arrays on top of each other.", vstack),
         // Google Sheets' QUERY (StarSheets crates/sheets-functions). The 4th argument is added by
         // the calculator: the sheet column the data starts in, so `select C` means column C.
-        f!(
-            "QUERY",
-            2,
-            4,
-            Lookup,
-            A,
-            "QUERY(data, query, [headers])",
-            "Runs a Google Visualization API query (select, where, group by, pivot, order by, limit, label, format) over a range.",
-            query
-        ),
-        f!(
-            "SORTN",
-            1,
-            255,
-            Lookup,
-            A,
-            "SORTN(range, [n], [display_ties_mode], [sort_column], [is_ascending], …)",
-            "Returns the first n rows of a range after sorting (Google Sheets).",
-            sortn
-        ),
-        f!(
-            "ARRAYFORMULA",
-            1,
-            1,
-            Lookup,
-            A,
-            "ARRAYFORMULA(array_formula)",
-            "Shows the values of a formula over ranges in the cells below and to the right (Google Sheets).",
-            arrayformula
-        ),
-        f!(
-            "ARRAY_ROW",
-            1,
-            VAR,
-            Lookup,
-            A,
-            "ARRAY_ROW(value1, [value2], ...)",
-            "One row of a {…} array literal: its parts side by side (Google Sheets).",
-            array_row
-        ),
-        f!(
-            "ARRAY_LITERAL",
-            1,
-            VAR,
-            Lookup,
-            A,
-            "ARRAY_LITERAL(row1, [row2], ...)",
-            "A {…} array literal: its rows one under another (Google Sheets).",
-            array_literal
-        ),
+        f!("QUERY", 2, 4, Lookup, A, "QUERY(data, query, [headers])", "Runs a Google Visualization API query (select, where, group by, pivot, order by, limit, label, format) over a range.", query),
+        f!("SORTN", 1, 255, Lookup, A, "SORTN(range, [n], [display_ties_mode], [sort_column], [is_ascending], …)", "Returns the first n rows of a range after sorting (Google Sheets).", sortn),
+        f!("ARRAYFORMULA", 1, 1, Lookup, A, "ARRAYFORMULA(array_formula)", "Shows the values of a formula over ranges in the cells below and to the right (Google Sheets).", arrayformula),
+        f!("ARRAY_ROW", 1, VAR, Lookup, A, "ARRAY_ROW(value1, [value2], ...)", "One row of a {…} array literal: its parts side by side (Google Sheets).", array_row),
+        f!("ARRAY_LITERAL", 1, VAR, Lookup, A, "ARRAY_LITERAL(row1, [row2], ...)", "A {…} array literal: its rows one under another (Google Sheets).", array_literal),
         f!("HSTACK", 1, VAR, Lookup, A, "HSTACK(array1, [array2], ...)", "Places arrays side by side.", hstack),
         f!(
             "TOROW",

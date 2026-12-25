@@ -80,7 +80,9 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
                     match ev {
                         egui::Event::Text(t) if t.chars().all(|c| !c.is_control()) => text.push_str(&t),
                         egui::Event::Key { pressed: false, .. } => {}
-                        egui::Event::Key { key: egui::Key::Enter | egui::Key::Tab, modifiers: m, .. } if !m.ctrl && !m.command && !m.alt => {
+                        egui::Event::Key { key: egui::Key::Enter | egui::Key::Tab, modifiers: m, .. }
+                            if !m.ctrl && !m.command && !m.alt =>
+                        {
                             commit = Some(ev);
                             break;
                         }
@@ -203,10 +205,7 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
                     Key::Delete => {
                         let empty = app.ui.sheets_keys
                             && app.session.active().is_some_and(|d| {
-                                d.selection
-                                    .ranges
-                                    .iter()
-                                    .all(|r| sh.cells.iter_range(*r).all(|(_, x)| x.value.is_empty() && x.formula.is_none() && x.py.is_none()))
+                                d.selection.ranges.iter().all(|r| sh.cells.iter_range(*r).all(|(_, x)| x.value.is_empty() && x.formula.is_none() && x.py.is_none()))
                             });
                         app.run_or_alert("edit.clearContents", json!({}));
                         if empty {
@@ -251,8 +250,10 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
 /// A key whose press does something in a text editor beyond typing its character.
 fn is_action_key(key: egui::Key) -> bool {
     use egui::Key::*;
-    matches!(key, Enter | Tab | Escape | Backspace | Delete | Insert | Home | End | PageUp | PageDown | ArrowLeft | ArrowRight | ArrowUp | ArrowDown)
-        || key.name().starts_with('F') && key.name().len() > 1 && key.name()[1..].chars().all(|c| c.is_ascii_digit())
+    matches!(
+        key,
+        Enter | Tab | Escape | Backspace | Delete | Insert | Home | End | PageUp | PageDown | ArrowLeft | ArrowRight | ArrowUp | ArrowDown
+    ) || key.name().starts_with('F') && key.name().len() > 1 && key.name()[1..].chars().all(|c| c.is_ascii_digit())
 }
 
 fn is_typing(ev: &egui::Event) -> bool {

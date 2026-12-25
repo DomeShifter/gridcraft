@@ -21,7 +21,7 @@ mod paste_special;
 mod selection;
 
 use cell::{cell_set, range_fill, range_set_values};
-pub(crate) use cell::{check_arg_counts, input_to_cell, is_formula_input, json_to_input, parse_typed_formula, typed_input_to_cell};
+pub(crate) use cell::{check_arg_counts, input_to_cell, typed_input_to_cell, is_formula_input, json_to_input, parse_typed_formula};
 #[cfg(test)]
 pub(crate) use clipboard::parse_tsv;
 use clipboard::{clear_clipboard, copy, cut, paste, range_move};
@@ -283,7 +283,7 @@ fn clear(s: &mut Session, p: &Json, what: &str) -> Result<Json> {
             return Ok(Json::Null);
         }
     }
-    // Notes and links aren't cell contents, so the cell comparison that guards a protected sheet
+        // Notes and links aren't cell contents, so the cell comparison that guards a protected sheet
     // doesn't see them go: a locked cell's are refused here, stored cell or not.
     if matches!(what, "all" | "comments" | "hyperlinks") {
         let d = s.doc()?;

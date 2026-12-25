@@ -6,11 +6,11 @@ use super::query;
 fn staff() -> Array {
     let rows: Vec<Vec<Value>> = vec![
         vec![t("Name"), t("Dept"), t("Salary"), t("Start")],
-        vec![t("Ann"), t("Eng"), n(5000.0), n(45292.0)],   // 2024-01-01
+        vec![t("Ann"), t("Eng"), n(5000.0), n(45292.0)],  // 2024-01-01
         vec![t("Bob"), t("Sales"), n(3000.0), n(44927.0)], // 2023-01-01
-        vec![t("Cat"), t("Eng"), n(7000.0), n(45658.0)],   // 2025-01-01
+        vec![t("Cat"), t("Eng"), n(7000.0), n(45658.0)],  // 2025-01-01
         vec![t("Dan"), t("Ops"), n(2500.0), Value::Empty],
-        vec![t("Eve"), t("Sales"), n(4000.0), n(45383.0)],  // 2024-04-01
+        vec![t("Eve"), t("Sales"), n(4000.0), n(45383.0)], // 2024-04-01
         vec![t("Fay"), t("Eng"), Value::Empty, n(45474.0)], // 2024-07-01
     ];
     let cols = rows[0].len();
@@ -61,29 +61,20 @@ fn text_tests_and_nulls() {
 #[test]
 fn totals_and_groups() {
     assert_eq!(run("select B, sum(C) group by B"), rows(&[&["Dept", "sum Salary"], &["Eng", "12000"], &["Ops", "2500"], &["Sales", "7000"]]));
-    assert_eq!(
-        run("select B, count(A), avg(C) group by B order by count(A) desc label count(A) 'People'"),
-        rows(&[&["Dept", "People", "avg Salary"], &["Eng", "3", "6000"], &["Sales", "2", "3500"], &["Ops", "1", "2500"]])
-    );
+    assert_eq!(run("select B, count(A), avg(C) group by B order by count(A) desc label count(A) 'People'"), rows(&[&["Dept", "People", "avg Salary"], &["Eng", "3", "6000"], &["Sales", "2", "3500"], &["Ops", "1", "2500"]]));
     assert_eq!(run("select max(C), min(A)"), rows(&[&["max Salary", "min Name"], &["7000", "Ann"]]));
 }
 
 #[test]
 fn pivot() {
     assert_eq!(run("select sum(C) pivot B"), rows(&[&["Eng", "Ops", "Sales"], &["12000", "2500", "7000"]]));
-    assert_eq!(
-        run("select year(D), count(A) where D is not null group by year(D) pivot B"),
-        rows(&[&["year(Start)", "Eng", "Sales"], &["2023", "", "1"], &["2024", "2", "1"], &["2025", "1", ""]])
-    );
+    assert_eq!(run("select year(D), count(A) where D is not null group by year(D) pivot B"), rows(&[&["year(Start)", "Eng", "Sales"], &["2023", "", "1"], &["2024", "2", "1"], &["2025", "1", ""]]));
 }
 
 #[test]
 fn dates_and_functions() {
     assert_eq!(run("select A where D >= date '2024-04-01' order by D"), rows(&[&["Name"], &["Eve"], &["Fay"], &["Cat"]]));
-    assert_eq!(
-        run("select A, month(D), quarter(D), dayOfWeek(D) where A = 'Eve'"),
-        rows(&[&["Name", "month(Start)", "quarter(Start)", "dayofweek(Start)"], &["Eve", "3", "2", "2"]])
-    );
+    assert_eq!(run("select A, month(D), quarter(D), dayOfWeek(D) where A = 'Eve'"), rows(&[&["Name", "month(Start)", "quarter(Start)", "dayofweek(Start)"], &["Eve", "3", "2", "2"]]));
     assert_eq!(run("select upper(A), C * 2 where A = 'Bob'"), rows(&[&["upper(Name)", "Salary*2"], &["BOB", "6000"]]));
 }
 

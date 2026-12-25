@@ -12,8 +12,7 @@ use crate::{ReadOptions, read_xlsx};
 
 /// Style 1 is the built-in date format 14, style 2 a bold font.
 const DATE_STYLES: &str = r#"<?xml version="1.0"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="3"><xf/><xf numFmtId="14" applyNumberFormat="1"/><xf fontId="1" applyFont="1"/></cellXfs></styleSheet>"#;
-const STYLES_REL: &str =
-    r#"<Relationship Id="rIdS" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>"#;
+const STYLES_REL: &str = r#"<Relationship Id="rIdS" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>"#;
 
 #[test]
 fn a_date_cell_with_a_style_keeps_its_number_and_its_date_style() {
@@ -51,10 +50,7 @@ fn cells_with_r_out_of_order_or_repeated_in_one_row_land_where_their_r_says() {
     let r1: Vec<(String, Value)> = row_cells(&wb, 1).into_iter().map(|c| (c.0, c.1)).collect();
     assert_eq!(r1, vec![("A1".into(), Value::Number(9.0)), ("B1".into(), Value::Number(7.0)), ("C1".into(), Value::Number(3.0))]);
     let r2: Vec<(String, Value)> = row_cells(&wb, 2).into_iter().map(|c| (c.0, c.1)).collect();
-    assert_eq!(
-        r2,
-        vec![("A2".into(), Value::Number(20.0)), ("B2".into(), Value::Empty), ("E2".into(), Value::Number(25.0)), ("F2".into(), Value::Number(26.0))]
-    );
+    assert_eq!(r2, vec![("A2".into(), Value::Number(20.0)), ("B2".into(), Value::Empty), ("E2".into(), Value::Number(25.0)), ("F2".into(), Value::Number(26.0))]);
     assert_ne!(s.cell(at("B2")).unwrap().style, StyleId::DEFAULT);
 }
 

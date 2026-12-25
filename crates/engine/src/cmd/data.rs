@@ -24,9 +24,9 @@ mod split_plan;
 mod tools;
 mod validation;
 
+pub use filter::{filter_colors, filter_values, show_filter_view, view_rows};
 pub(crate) use filter::{apply_filter, grow_autofilter};
 use filter::{clear_filter, create_filter_view, delete_filter_view, filter_by, filter_colors_cmd, reapply, toggle_filter, update_filter_view};
-pub use filter::{filter_colors, filter_values, show_filter_view, view_rows};
 use grouping::{detail, group, outline_settings, show_levels, subtotal};
 use sort::{quick_sort, sort};
 pub use split_plan::{SPLIT_MERGED, SPLIT_NO_ROOM, SPLIT_OVERWRITES, SplitPlan, split_plan};

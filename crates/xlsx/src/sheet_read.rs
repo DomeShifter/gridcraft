@@ -7,9 +7,9 @@ use gridcraft_core::date::{serial_from_ymd, time_fraction};
 use gridcraft_core::{CellError, CellRef, DateSystem, MAX_COLS, MAX_ROWS, RangeRef, Value};
 use gridcraft_formula::Expr;
 use gridcraft_model::{
-    AutoFilter, Cell, CfOperator, CfRule, CfValueKind, Comment, CondFormat, DropdownDisplay, EditRange, ErrorStyle, FilterCriterion, FilterView,
-    Formula, Hyperlink, ItemColor, LineInfo, MAX_ITEM_COLORS, NoteBox, NoteCorner, Orientation, PageOrder, PasswordHash, Sheet, SheetProtection,
-    Sparkline, SparklineKind, StyleId, Table, TableColumn, TotalsFn, Validation, ValidationKind, XmlColumnPr,
+    AutoFilter, Cell, CfOperator, CfRule, CfValueKind, Comment, CondFormat, DropdownDisplay, EditRange, ErrorStyle, FilterCriterion, FilterView, Formula,
+    Hyperlink, ItemColor, LineInfo, MAX_ITEM_COLORS, NoteBox, NoteCorner, Orientation, PageOrder, PasswordHash, Sheet, SheetProtection, Sparkline,
+    SparklineKind, StyleId, Table, TableColumn, TotalsFn, Validation, ValidationKind, XmlColumnPr,
 };
 
 use crate::IoError;
@@ -75,11 +75,7 @@ fn settle_google_spills(st: &RowState, sheet: &mut Sheet) {
     let mut emptied: std::collections::HashSet<CellRef> = std::collections::HashSet::new();
     let fills = |sheet: &Sheet, emptied: &std::collections::HashSet<CellRef>, n: CellRef| {
         emptied.contains(&n)
-            || sheet
-                .cells
-                .get(n)
-                .and_then(|c| c.formula.as_ref())
-                .is_some_and(|f| f.dynamic && !f.text.to_ascii_uppercase().contains("DUMMYFUNCTION"))
+            || sheet.cells.get(n).and_then(|c| c.formula.as_ref()).is_some_and(|f| f.dynamic && !f.text.to_ascii_uppercase().contains("DUMMYFUNCTION"))
     };
     for &p in &st.google_spills {
         let up = p.row.checked_sub(1).map(|r| CellRef::new(r, p.col));
