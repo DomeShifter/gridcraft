@@ -183,13 +183,13 @@ pub fn specs() -> Vec<CommandSpec> {
             has_doc,
             open_link
         ),
-        cmd!("review.newNote", "New Note", ["Review", "Notes"], Some("Shift+F2"), "{cell?, text, author?}", has_doc, |s, p| comment(s, p, false)),
-        cmd!("review.newComment", "New Comment", ["Review", "Comments"], Some("Cmd+Shift+F2"), "{cell?, text, author?, date?}", has_doc, |s, p| comment(
+        cmd!("review.newNote", "New Note", ["Review", "Notes"], Some("Shift+F2"), "{cell?, text, author?, was?: the text it was opened with}", has_doc, |s, p| comment(s, p, false)),
+        cmd!("review.newComment", "New Comment", ["Review", "Comments"], Some("Cmd+Shift+F2"), "{cell?, text, author?, date?, new?: bool, was?: the words an edit began with}", has_doc, |s, p| comment(
             s, p, true
         )),
         cmd!("review.replyComment", "Reply", [], None, "{cell?, text, author?, date?: ISO 8601}", has_doc, reply_comment),
         cmd!("review.resolveComment", "Resolve Thread", [], None, "{cell?, resolved?: true}", has_doc, resolve_comment),
-        cmd!("review.deleteComment", "Delete Comment", ["Review", "Comments"], None, "{cell?}", has_doc, delete_comment),
+        cmd!("review.deleteComment", "Delete Comment", ["Review", "Comments"], None, "{cell?, was?: only a note with this text}", has_doc, delete_comment),
         cmd!("review.showNote", "Show/Hide Note", ["Review", "Notes"], None, "{cell?}", has_doc, show_note),
         cmd!(
             "insert.symbol",
@@ -1468,6 +1468,10 @@ fn links_outside(wb: &Workbook, sheet: usize, target: &str) -> bool {
     !(on_sheet && RangeRef::parse(body).is_some())
 }
 
+/// Text somebody wrote on a cell never goes because somebody else writes there (StarSheets card
+/// 580). The cell, like the .xlsx file, has one place for a note or a thread, so a comment on a
+/// note makes the two one thread, a second `new` comment is a reply, and a note that is no longer
+/// what the person started from (`was`) keeps both texts. Undo is one step for each.
 fn comment(s: &mut Session, p: &Json, threaded: bool) -> Result<Json> {
     let sheet = target_sheet(s, p)?;
     let at = cell_param_on(s, p, "cell", sheet)?.unwrap_or(s.doc()?.selection.active);
@@ -1476,6 +1480,7 @@ fn comment(s: &mut Session, p: &Json, threaded: bool) -> Result<Json> {
     let author = named.clone().unwrap_or_else(|| s.prefs.user_name.clone());
     // A note keeps no dates (Excel's notes have none).
     let date = if threaded { comment_date(p)? } else { None };
+    let (new, was) = (bool_param(p, "new").unwrap_or(false), str_param(p, "was").map(str::to_string));
     let commenting = s.commenting();
     edit(s, |cx| {
         let comments = &mut cx.sheet_mut(sheet)?.comments;
@@ -1487,10 +1492,22 @@ fn comment(s: &mut Session, p: &Json, threaded: bool) -> Result<Json> {
         if !threaded && comments.get(&at).is_some_and(|c| c.threaded) {
             return Err(EngineError::Other(crate::COMMENT_NOT_NOTE.into()));
         }
+        // An edit of a comment: only of the words the person saw.
+        if threaded && !new && was.is_some() && comments.get(&at).filter(|c| c.threaded).map(|c| &c.text) != was.as_ref() {
+            return Err(EngineError::Other(crate::COMMENT_CHANGED.into()));
+        }
+        if threaded && let Some(c) = comments.get_mut(&at).filter(|c| (new || !c.threaded) && (c.threaded || !c.text.trim().is_empty())) {
+            as_thread(c);
+            push_reply(c, &author, &text, date.as_deref());
+            return Ok(json!({"cell": at.a1()}));
+        }
         // Writing a note on a cell that has one edits it, as Excel's Edit Note does: the box, the
-        // replies, the dates and who wrote it stay. A note replaces a comment and vice versa.
+        // replies, the dates and who wrote it stay.
         if let Some(c) = comments.get_mut(&at).filter(|c| c.threaded == threaded) {
-            c.text = text.clone();
+            c.text = match &was {
+                Some(was) if !threaded => note_text(&c.text, was, &text),
+                _ => text.clone(),
+            };
             if let Some(author) = named.clone() {
                 c.author = author;
             }
@@ -1511,6 +1528,39 @@ fn comment(s: &mut Session, p: &Json, threaded: bool) -> Result<Json> {
         );
         Ok(json!({"cell": at.a1()}))
     })
+}
+
+/// A note that is `now` in the cell, opened by the person as `was` and saved as `mine`.
+fn note_text(now: &str, was: &str, mine: &str) -> String {
+    if now == was || now.trim().is_empty() {
+        mine.to_string()
+    } else if mine == was || mine == now {
+        now.to_string()
+    } else {
+        format!("{now}\n\n{mine}")
+    }
+}
+
+/// Makes a note the first entry of a thread, as Convert to Comments does. One written without a
+/// name (the program's own stands there) is nobody's.
+fn as_thread(c: &mut Comment) {
+    if !c.threaded {
+        c.threaded = true;
+        c.visible = false;
+        if c.author.trim().is_empty() || c.author == crate::Prefs::default().user_name {
+            c.author = "Unknown".into();
+        }
+    }
+}
+
+/// Adds a reply. `dates[0]` is the thread, `dates[i + 1]` reply i (as the xlsx reader keeps them);
+/// the entries before it without a date stay empty, so no older entry gets this one's date.
+fn push_reply(c: &mut Comment, author: &str, text: &str, date: Option<&str>) {
+    if let Some(d) = date {
+        c.dates.resize(c.replies.len() + 1, String::new());
+        c.dates.push(d.to_string());
+    }
+    c.replies.push((author.to_string(), text.to_string()));
 }
 
 /// The `date` a new comment or reply was written (ISO 8601, what the file's `dT` holds), checked
@@ -1536,14 +1586,8 @@ fn reply_comment(s: &mut Session, p: &Json) -> Result<Json> {
         if commenting && !c.threaded {
             return Err(EngineError::Other(crate::NOTE_NOT_COMMENT.into()));
         }
-        // `dates[0]` is the thread, `dates[i + 1]` reply i (as the xlsx reader keeps them); the
-        // entries before it without a date stay empty, so no older entry gets this one's date.
-        if let Some(d) = date.clone() {
-            let at = c.replies.len() + 1;
-            c.dates.resize(at, String::new());
-            c.dates.push(d);
-        }
-        c.replies.push((author.clone(), text.clone()));
+        as_thread(c);
+        push_reply(c, &author, &text, date.as_deref());
         Ok(Json::Null)
     })
 }
@@ -1565,8 +1609,11 @@ fn delete_comment(s: &mut Session, p: &Json) -> Result<Json> {
     let ranges = target_ranges(s, p)?;
     // Someone who may only comment deletes comments only: the notes in the range stay.
     let commenting = s.commenting();
+    // An emptied note: only the note the person emptied goes, not one somebody changed since.
+    let was = str_param(p, "was").map(str::to_string);
     edit(s, |cx| {
-        cx.sheet_mut(sheet)?.comments.retain(|c, v| !(ranges.iter().any(|r| r.contains(*c)) && (v.threaded || !commenting)));
+        let goes = |v: &Comment| (v.threaded || !commenting) && was.as_ref().is_none_or(|was| !v.threaded && v.text == *was);
+        cx.sheet_mut(sheet)?.comments.retain(|c, v| !(ranges.iter().any(|r| r.contains(*c)) && goes(v)));
         Ok(Json::Null)
     })
 }

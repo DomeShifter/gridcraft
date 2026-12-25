@@ -179,10 +179,11 @@ fn a_commenter_leaves_notes_alone() {
         assert!(err.contains(NOTE_NOT_COMMENT), "{id}: {err}");
         assert_eq!(comment(&s, "A1"), note, "{id}");
     }
-    // An editor still may (a comment replaces a note, as before).
+    // An editor may: the note and the comment become one thread (card 580).
     let mut s = setup();
     s.execute("review.newComment", json!({"cell": "A1", "text": "over"})).unwrap();
-    assert!(comment(&s, "A1").unwrap().threaded);
+    let c = comment(&s, "A1").unwrap();
+    assert!(c.threaded && c.text == "a note" && c.replies[0].1 == "over");
 }
 
 /// StarSheets card 113 slice 2b: a cell keeps ONE comment (a note and a thread are the same slot,
