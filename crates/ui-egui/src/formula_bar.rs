@@ -181,7 +181,9 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
                             job.wrap.max_width = wrap;
                             child.painter().layout_job(job)
                         } else {
-                            child.painter().layout_job(egui::text::LayoutJob { direction, ..egui::text::LayoutJob::simple(text, font.clone(), color, wrap) })
+                            child
+                                .painter()
+                                .layout_job(egui::text::LayoutJob { direction, ..egui::text::LayoutJob::simple(text, font.clone(), color, wrap) })
                         }
                     };
                     let lines = galley.rows.len();
@@ -731,7 +733,11 @@ pub fn editor_widget(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, font: 
             .active()
             .filter(|_| app.ui.formula_suggest)
             .map(|d| {
-                d.wb.names.iter().filter(|n| !n.hidden && n.scope.is_none_or(|s| s == ed.sheet)).map(|n| (n.name.clone(), n.formula.clone())).collect()
+                d.wb.names
+                    .iter()
+                    .filter(|n| !n.hidden && n.scope.is_none_or(|s| s == ed.sheet))
+                    .map(|n| (n.name.clone(), n.formula.clone()))
+                    .collect()
             })
             .unwrap_or_default();
         ed.add_name_suggestions(&defined);
@@ -745,9 +751,10 @@ pub fn editor_widget(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, font: 
     }
     // The argument hint and autocomplete go with the cell, as in Sheets, wherever the text is
     // typed: under the formula bar only while the edited cell is off screen (StarSheets 0137).
-    let cell_shown = ui.ctx().data(|d| d.get_temp::<(bool, u64)>(egui::Id::unique(CELL_EDITOR_SHOWN))).is_some_and(|(shown, frame)| {
-        shown && ui.ctx().cumulative_frame_nr().saturating_sub(frame) <= 1
-    });
+    let cell_shown = ui
+        .ctx()
+        .data(|d| d.get_temp::<(bool, u64)>(egui::Id::unique(CELL_EDITOR_SHOWN)))
+        .is_some_and(|(shown, frame)| shown && ui.ctx().cumulative_frame_nr().saturating_sub(frame) <= 1);
     let host = if on_sheet { true } else { mine && !cell_shown };
     show_editor_suggestions(ui, EditorSuggestion { app, id, resp: &resp, ed: &mut ed, galley: &output.galley, tokens: &t, mine: host });
     let lines = output.galley.rows.len().max(1);
@@ -1289,7 +1296,14 @@ const ERROR_COLOR: egui::Color32 = egui::Color32::from_rgb(0xC5, 0x22, 0x1F);
 /// formula bar (StarSheets, to-do 2 row 15), like a code editor: each reference in its own
 /// colour, text strings green, numbers, function names and TRUE/FALSE in the theme's syntax
 /// colours, error values red, operators and separators dimmed, the rest in `base`.
-pub(crate) fn formula_job(s: &str, refs: &[(usize, usize, gridcraft_engine::core::RangeRef, Option<String>, usize)], font: &FontId, base: egui::Color32, t: &Tokens, on_sheet: bool) -> egui::text::LayoutJob {
+pub(crate) fn formula_job(
+    s: &str,
+    refs: &[(usize, usize, gridcraft_engine::core::RangeRef, Option<String>, usize)],
+    font: &FontId,
+    base: egui::Color32,
+    t: &Tokens,
+    on_sheet: bool,
+) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob { keep_trailing_whitespace: true, ..Default::default() };
     let strings = string_spans(s);
     let mut spans: Vec<(usize, usize, egui::Color32)> = refs

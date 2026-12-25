@@ -1154,10 +1154,9 @@ mod tests {
         app.run("home.columnWidth", json!({"width": 107})).unwrap();
         app.ui.sheets_keys = true;
 
-        for (name, key, label, before, after) in [
-            ("rowHeight", "height", "Row height (pixels):", 35.0, 37.0),
-            ("columnWidth", "width", "Column width (pixels):", 107.0, 113.0),
-        ] {
+        for (name, key, label, before, after) in
+            [("rowHeight", "height", "Row height (pixels):", 35.0, 37.0), ("columnWidth", "width", "Column width (pixels):", 107.0, 113.0)]
+        {
             let mut dialog = Dialog::open(&mut app, name, json!({})).unwrap();
             assert_eq!(dialog.fields, [Field::Number { key, label }]);
             assert_eq!(dialog.values[key].as_f64(), Some(before));

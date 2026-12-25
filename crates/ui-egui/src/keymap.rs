@@ -349,7 +349,8 @@ pub(crate) fn dispatch(app: &mut SheetApp, ctx: &egui::Context, key: Key, physic
     if altgr_text(ctx, m, mac) {
         return false;
     }
-    let found = if app.ui.sheets_keys { lookup_sheets(key, physical, m).or_else(|| lookup(key, physical, m, mac)) } else { lookup(key, physical, m, mac) };
+    let found =
+        if app.ui.sheets_keys { lookup_sheets(key, physical, m).or_else(|| lookup(key, physical, m, mac)) } else { lookup(key, physical, m, mac) };
     let Some(shortcut) = found else { return false };
     let (active, anchor) = app.session.active().map(|d| (d.selection.active, d.selection.anchor)).unwrap_or_default();
     match shortcut {

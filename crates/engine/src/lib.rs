@@ -86,9 +86,20 @@ pub const COMMENT_NOT_NOTE: &str = "This cell has a comment. Reply to it, or del
 /// Why an edit of a comment is refused: its words are no longer those the person changed.
 pub const COMMENT_CHANGED: &str = "Someone changed or deleted this comment meanwhile.";
 
-/// Why a comment is not deleted: somebody wrote in it since the person looked.
-pub const COMMENT_NOT_DELETED: &str =
-    "Someone wrote in this comment meanwhile, so it was not deleted. Read it, then delete it again if you still want to.";
+/// The commands that delete notes and comments. In a [`SyncStep`] their parameters say what the
+/// person saw (`seen`): what somebody changed or wrote there since is not deleted.
+pub const COMMENT_DELETES: [&str; 3] = ["review.deleteComment", "edit.clearAll", "edit.clearComments"];
+
+/// What one of [`COMMENT_DELETES`] left, because it was not as the person saw it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptComments {
+    /// The sheet's name.
+    pub sheet: String,
+    /// Each cell, and whether the person deleted a note there (else a comment thread).
+    pub cells: Vec<(CellRef, bool)>,
+    /// How many of those the person saw were deleted.
+    pub gone: usize,
+}
 
 /// Who a note is by once it begins a thread and it isn't known who wrote its words.
 pub const NOTE_AUTHOR: &str = "Note";
@@ -559,6 +570,11 @@ pub struct Session {
     /// While `Some`, every top-level command that changes a workbook adds a [`SyncStep`]; the
     /// host takes them (live editing). Commands nested in another are part of its step.
     pub sync_log: Option<Vec<SyncStep>>,
+    /// What the last delete of notes and comments left; the host takes it and tells the person.
+    pub kept: Option<KeptComments>,
+    /// The workbook as it was before something of others arrived while a menu was open: what the
+    /// person chooses there to delete is judged by this. The host sets it and clears it.
+    pub looked_at: Option<Arc<Workbook>>,
     /// View only (a shared file the person may only view): commands that change a workbook are
     /// refused with [`VIEW_ONLY`], and no cell editor opens ([`Session::locked_cell_message`]).
     pub read_only: bool,
@@ -904,6 +920,7 @@ impl Session {
         // command that succeeds keeps a group it opened (a debugger's start).
         if result.is_err() {
             self.rollback_groups_from(first_group);
+            self.kept = None;
         }
         if spec.journal && result.is_ok() {
             // A command that started recording is not part of the recording; one that stopped it
@@ -1012,8 +1029,8 @@ impl Session {
             && !Arc::ptr_eq(&after, &wb)
             && let Some(log) = self.sync_log.as_mut()
         {
-            // A comment is deleted elsewhere only as it was here (card 580).
-            if id == "review.deleteComment"
+            // Notes and comments are deleted elsewhere only as they were here (card 580).
+            if COMMENT_DELETES.contains(&id)
                 && let Ok(Json::Object(done)) = &result
                 && let Some(seen) = done.get("seen")
             {

@@ -100,7 +100,8 @@ pub type Resolve<'a> = &'a dyn Fn(&str) -> Option<usize>;
 
 const AGGS: [(&str, Agg); 5] = [("avg", Agg::Avg), ("count", Agg::Count), ("max", Agg::Max), ("min", Agg::Min), ("sum", Agg::Sum)];
 /// Google's scalar functions (names lower-cased).
-pub const FUNCS: [&str; 14] = ["year", "month", "day", "hour", "minute", "second", "millisecond", "quarter", "dayofweek", "now", "datediff", "todate", "upper", "lower"];
+pub const FUNCS: [&str; 14] =
+    ["year", "month", "day", "hour", "minute", "second", "millisecond", "quarter", "dayofweek", "now", "datediff", "todate", "upper", "lower"];
 const CLAUSES: [&str; 10] = ["select", "where", "group", "pivot", "order", "limit", "offset", "label", "format", "options"];
 
 struct Parser<'a> {
@@ -122,7 +123,10 @@ pub fn parse(src: &str, resolve: Resolve<'_>) -> Result<Query, QueryError> {
             return Err(p.err(&format!("unknown clause \"{word}\"")));
         };
         if order as i32 <= last_clause {
-            return Err(p.err(&format!("\"{}\" is in the wrong place: the order is SELECT, WHERE, GROUP BY, PIVOT, ORDER BY, LIMIT, OFFSET, LABEL, FORMAT", word.to_uppercase())));
+            return Err(p.err(&format!(
+                "\"{}\" is in the wrong place: the order is SELECT, WHERE, GROUP BY, PIVOT, ORDER BY, LIMIT, OFFSET, LABEL, FORMAT",
+                word.to_uppercase()
+            )));
         }
         last_clause = order as i32;
         p.i += 1;
@@ -166,7 +170,11 @@ pub fn parse(src: &str, resolve: Resolve<'_>) -> Result<Query, QueryError> {
             "label" | "format" => loop {
                 let e = p.expr()?;
                 let Tok::Str(s) = p.next() else { return Err(p.err_prev("expected a quoted text after the column")) };
-                if word == "label" { q.labels.push((e, s)) } else { q.formats.push((e, s)) }
+                if word == "label" {
+                    q.labels.push((e, s))
+                } else {
+                    q.formats.push((e, s))
+                }
                 if !p.comma() {
                     break;
                 }
@@ -375,7 +383,9 @@ impl Parser<'_> {
                     "false" => return Ok(Expr::Lit(V::Bool(false))),
                     "date" | "datetime" | "timeofday" if matches!(self.peek(), Tok::Str(_)) => {
                         let Tok::Str(s) = self.next() else { unreachable!() };
-                        return super::dates::literal(&lower, &s).map(|n| Expr::Lit(V::Num(n))).ok_or_else(|| QueryError::at(at, format!("bad {lower} \"{s}\"")));
+                        return super::dates::literal(&lower, &s)
+                            .map(|n| Expr::Lit(V::Num(n)))
+                            .ok_or_else(|| QueryError::at(at, format!("bad {lower} \"{s}\"")));
                     }
                     _ => {}
                 }

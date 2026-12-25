@@ -173,27 +173,171 @@ pub(crate) fn specs() -> Vec<FnSpec> {
             "Splits text around a delimiter into cells side by side (Google Sheets).",
             split
         ),
-        f!("JOIN", 2, VAR, Text, A, "JOIN(delimiter, value_or_array1, [value_or_array2, ...])", "Joins the values of one-row or one-column arrays with a delimiter (Google Sheets).", join),
-        f!("REGEXMATCH", 2, 2, Text, S, "REGEXMATCH(text, regular_expression)", "TRUE when a regular expression matches part of the text (Google Sheets).", regexmatch),
-        f!("COUNTUNIQUE", 1, VAR, MathTrig, A, "COUNTUNIQUE(value1, [value2, ...])", "Counts the different values in a list of values and ranges (Google Sheets).", countunique),
-        f!("FLATTEN", 1, VAR, Lookup, A, "FLATTEN(range1, [range2, ...])", "Puts all the values of one or more ranges in a single column (Google Sheets).", flatten),
+        f!(
+            "JOIN",
+            2,
+            VAR,
+            Text,
+            A,
+            "JOIN(delimiter, value_or_array1, [value_or_array2, ...])",
+            "Joins the values of one-row or one-column arrays with a delimiter (Google Sheets).",
+            join
+        ),
+        f!(
+            "REGEXMATCH",
+            2,
+            2,
+            Text,
+            S,
+            "REGEXMATCH(text, regular_expression)",
+            "TRUE when a regular expression matches part of the text (Google Sheets).",
+            regexmatch
+        ),
+        f!(
+            "COUNTUNIQUE",
+            1,
+            VAR,
+            MathTrig,
+            A,
+            "COUNTUNIQUE(value1, [value2, ...])",
+            "Counts the different values in a list of values and ranges (Google Sheets).",
+            countunique
+        ),
+        f!(
+            "FLATTEN",
+            1,
+            VAR,
+            Lookup,
+            A,
+            "FLATTEN(range1, [range2, ...])",
+            "Puts all the values of one or more ranges in a single column (Google Sheets).",
+            flatten
+        ),
         f!("ISEMAIL", 1, 1, Information, S, "ISEMAIL(value)", "TRUE when the value is text shaped like an e-mail address (Google Sheets).", isemail),
         f!("ISURL", 1, 1, Information, S, "ISURL(value)", "TRUE when the value is text shaped like a URL (Google Sheets).", isurl),
         f!("TO_TEXT", 1, 1, Text, S, "TO_TEXT(value)", "Turns a number into text; other values are returned as they are (Google Sheets).", to_text),
-        f!("ADD", 2, 2, MathTrig, S, "ADD(value1, value2)", "The sum of two numbers, as the + operator (Google Sheets).", |a: &[Arg], c: &mut dyn Ctx| op(Op::Add, a, c)),
-        f!("MINUS", 2, 2, MathTrig, S, "MINUS(value1, value2)", "The difference of two numbers, as the - operator (Google Sheets).", |a: &[Arg], c: &mut dyn Ctx| op(Op::Minus, a, c)),
-        f!("MULTIPLY", 2, 2, MathTrig, S, "MULTIPLY(factor1, factor2)", "The product of two numbers, as the * operator (Google Sheets).", |a: &[Arg], c: &mut dyn Ctx| op(Op::Multiply, a, c)),
-        f!("DIVIDE", 2, 2, MathTrig, S, "DIVIDE(dividend, divisor)", "One number divided by another, as the / operator (Google Sheets).", |a: &[Arg], c: &mut dyn Ctx| op(Op::Divide, a, c)),
-        f!("POW", 2, 2, MathTrig, S, "POW(base, exponent)", "A number raised to a power, as the ^ operator (Google Sheets).", |a: &[Arg], c: &mut dyn Ctx| op(Op::Pow, a, c)),
-        f!("EQ", 2, 2, Logical, S, "EQ(value1, value2)", "TRUE when two values are equal, as the = operator (Google Sheets).", |a: &[Arg], c: &mut dyn Ctx| op(Op::Eq, a, c)),
-        f!("NE", 2, 2, Logical, S, "NE(value1, value2)", "TRUE when two values are not equal, as the <> operator (Google Sheets).", |a: &[Arg], c: &mut dyn Ctx| op(Op::Ne, a, c)),
-        f!("GT", 2, 2, Logical, S, "GT(value1, value2)", "TRUE when the first value is greater, as the > operator (Google Sheets).", |a: &[Arg], c: &mut dyn Ctx| op(Op::Gt, a, c)),
-        f!("GTE", 2, 2, Logical, S, "GTE(value1, value2)", "TRUE when the first value is greater or equal, as the >= operator (Google Sheets).", |a: &[Arg], c: &mut dyn Ctx| op(Op::Gte, a, c)),
-        f!("LT", 2, 2, Logical, S, "LT(value1, value2)", "TRUE when the first value is less, as the < operator (Google Sheets).", |a: &[Arg], c: &mut dyn Ctx| op(Op::Lt, a, c)),
-        f!("LTE", 2, 2, Logical, S, "LTE(value1, value2)", "TRUE when the first value is less or equal, as the <= operator (Google Sheets).", |a: &[Arg], c: &mut dyn Ctx| op(Op::Lte, a, c)),
+        f!(
+            "ADD",
+            2,
+            2,
+            MathTrig,
+            S,
+            "ADD(value1, value2)",
+            "The sum of two numbers, as the + operator (Google Sheets).",
+            |a: &[Arg], c: &mut dyn Ctx| op(Op::Add, a, c)
+        ),
+        f!(
+            "MINUS",
+            2,
+            2,
+            MathTrig,
+            S,
+            "MINUS(value1, value2)",
+            "The difference of two numbers, as the - operator (Google Sheets).",
+            |a: &[Arg], c: &mut dyn Ctx| op(Op::Minus, a, c)
+        ),
+        f!(
+            "MULTIPLY",
+            2,
+            2,
+            MathTrig,
+            S,
+            "MULTIPLY(factor1, factor2)",
+            "The product of two numbers, as the * operator (Google Sheets).",
+            |a: &[Arg], c: &mut dyn Ctx| op(Op::Multiply, a, c)
+        ),
+        f!(
+            "DIVIDE",
+            2,
+            2,
+            MathTrig,
+            S,
+            "DIVIDE(dividend, divisor)",
+            "One number divided by another, as the / operator (Google Sheets).",
+            |a: &[Arg], c: &mut dyn Ctx| op(Op::Divide, a, c)
+        ),
+        f!(
+            "POW",
+            2,
+            2,
+            MathTrig,
+            S,
+            "POW(base, exponent)",
+            "A number raised to a power, as the ^ operator (Google Sheets).",
+            |a: &[Arg], c: &mut dyn Ctx| op(Op::Pow, a, c)
+        ),
+        f!(
+            "EQ",
+            2,
+            2,
+            Logical,
+            S,
+            "EQ(value1, value2)",
+            "TRUE when two values are equal, as the = operator (Google Sheets).",
+            |a: &[Arg], c: &mut dyn Ctx| op(Op::Eq, a, c)
+        ),
+        f!(
+            "NE",
+            2,
+            2,
+            Logical,
+            S,
+            "NE(value1, value2)",
+            "TRUE when two values are not equal, as the <> operator (Google Sheets).",
+            |a: &[Arg], c: &mut dyn Ctx| op(Op::Ne, a, c)
+        ),
+        f!(
+            "GT",
+            2,
+            2,
+            Logical,
+            S,
+            "GT(value1, value2)",
+            "TRUE when the first value is greater, as the > operator (Google Sheets).",
+            |a: &[Arg], c: &mut dyn Ctx| op(Op::Gt, a, c)
+        ),
+        f!(
+            "GTE",
+            2,
+            2,
+            Logical,
+            S,
+            "GTE(value1, value2)",
+            "TRUE when the first value is greater or equal, as the >= operator (Google Sheets).",
+            |a: &[Arg], c: &mut dyn Ctx| op(Op::Gte, a, c)
+        ),
+        f!(
+            "LT",
+            2,
+            2,
+            Logical,
+            S,
+            "LT(value1, value2)",
+            "TRUE when the first value is less, as the < operator (Google Sheets).",
+            |a: &[Arg], c: &mut dyn Ctx| op(Op::Lt, a, c)
+        ),
+        f!(
+            "LTE",
+            2,
+            2,
+            Logical,
+            S,
+            "LTE(value1, value2)",
+            "TRUE when the first value is less or equal, as the <= operator (Google Sheets).",
+            |a: &[Arg], c: &mut dyn Ctx| op(Op::Lte, a, c)
+        ),
         f!("UMINUS", 1, 1, MathTrig, S, "UMINUS(value)", "The number with its sign reversed (Google Sheets).", uminus),
         f!("UPLUS", 1, 1, MathTrig, S, "UPLUS(value)", "The value unchanged, as a leading + (Google Sheets).", uplus),
-        f!("UNARY_PERCENT", 1, 1, MathTrig, S, "UNARY_PERCENT(percentage)", "The number divided by 100, as a trailing % (Google Sheets).", unary_percent),
+        f!(
+            "UNARY_PERCENT",
+            1,
+            1,
+            MathTrig,
+            S,
+            "UNARY_PERCENT(percentage)",
+            "The number divided by 100, as a trailing % (Google Sheets).",
+            unary_percent
+        ),
         f!(
             "ARRAY_CONSTRAIN",
             3,
@@ -318,8 +462,28 @@ mod tests {
     #[test]
     fn registered_and_lifted() {
         for name in [
-            "SPLIT", "JOIN", "REGEXMATCH", "COUNTUNIQUE", "FLATTEN", "ISEMAIL", "ISURL", "TO_TEXT", "ADD", "MINUS", "MULTIPLY", "DIVIDE", "POW", "EQ", "NE", "GT", "GTE", "LT", "LTE",
-            "UMINUS", "UPLUS", "UNARY_PERCENT",
+            "SPLIT",
+            "JOIN",
+            "REGEXMATCH",
+            "COUNTUNIQUE",
+            "FLATTEN",
+            "ISEMAIL",
+            "ISURL",
+            "TO_TEXT",
+            "ADD",
+            "MINUS",
+            "MULTIPLY",
+            "DIVIDE",
+            "POW",
+            "EQ",
+            "NE",
+            "GT",
+            "GTE",
+            "LT",
+            "LTE",
+            "UMINUS",
+            "UPLUS",
+            "UNARY_PERCENT",
         ] {
             assert!(lookup(name).is_some(), "{name}");
         }
@@ -328,7 +492,11 @@ mod tests {
         assert_eq!(a.data, vec![Value::number(11.0), Value::number(12.0)]);
         let Value::Array(a) = ev("SPLIT", vec![Arg::val(Value::text("a,b")), Arg::val(Value::text(","))]) else { panic!() };
         assert_eq!((a.rows, a.cols), (1, 2));
-        assert_eq!(ev("SPLIT", vec![Arg::val(Value::text("a,,b")), Arg::val(Value::text(",")), Arg::val(Value::Bool(true)), Arg::val(Value::Bool(false))]).scalar(), Value::text("a"));
+        assert_eq!(
+            ev("SPLIT", vec![Arg::val(Value::text("a,,b")), Arg::val(Value::text(",")), Arg::val(Value::Bool(true)), Arg::val(Value::Bool(false))])
+                .scalar(),
+            Value::text("a")
+        );
         assert_eq!(ev("JOIN", vec![Arg::val(Value::text("-")), Arg::reference(col)]), Value::text("1-2"));
         assert_eq!(ev("DIVIDE", vec![Arg::val(Value::number(1.0)), Arg::val(Value::Empty)]), Value::Error(CellError::Div0));
         assert_eq!(ev("REGEXMATCH", vec![Arg::val(Value::number(1.0)), Arg::val(Value::text("1"))]), Value::Error(CellError::Value));
@@ -349,8 +517,19 @@ mod tests {
     #[test]
     fn batch_2_registered() {
         for name in [
-            "ARRAY_CONSTRAIN", "ISBETWEEN", "ISDATE", "EPOCHTODATE", "AVERAGE.WEIGHTED", "MARGINOFERROR", "TO_DATE", "TO_DOLLARS", "TO_PERCENT", "TO_PURE_NUMBER", "IMCOTH",
-            "IMLOG", "IMTANH",
+            "ARRAY_CONSTRAIN",
+            "ISBETWEEN",
+            "ISDATE",
+            "EPOCHTODATE",
+            "AVERAGE.WEIGHTED",
+            "MARGINOFERROR",
+            "TO_DATE",
+            "TO_DOLLARS",
+            "TO_PERCENT",
+            "TO_PURE_NUMBER",
+            "IMCOTH",
+            "IMLOG",
+            "IMTANH",
         ] {
             assert!(lookup(name).is_some(), "{name}");
         }

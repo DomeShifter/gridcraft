@@ -199,7 +199,13 @@ fn a_doughnut_series_with_nothing_to_draw_takes_no_room() {
     text.values = vec![None, None];
     let d = |series| ChartData { category_levels: vec![], palette: vec![], categories: vec!["A".into(), "B".into()], series };
     let outer = |d: &ChartData| {
-        render(&c, d, 640.0, 400.0, &ApproxMeasure).iter().filter_map(|p| match p { Prim::Wedge { r_outer, .. } => Some(*r_outer), _ => None }).fold(0.0f32, f32::max)
+        render(&c, d, 640.0, 400.0, &ApproxMeasure)
+            .iter()
+            .filter_map(|p| match p {
+                Prim::Wedge { r_outer, .. } => Some(*r_outer),
+                _ => None,
+            })
+            .fold(0.0f32, f32::max)
     };
     let one = d(vec![series("Numbers", &[1.0, 2.0], [20, 96, 130, 255], ChartKind::Doughnut)]);
     let two = d(vec![series("Numbers", &[1.0, 2.0], [20, 96, 130, 255], ChartKind::Doughnut), text]);

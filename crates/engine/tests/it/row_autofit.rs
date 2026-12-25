@@ -122,9 +122,11 @@ fn wrapped_row_height_uses_the_front_ends_measure_when_it_has_one() {
     let height = |width: u32| {
         let mut s = gridcraft_engine::Session::new();
         s.new_workbook();
-        s.text_width = Some(std::sync::Arc::new(|t: &str, _: &gridcraft_engine::model::Font, _: bool| {
-            if t == " " { 10.0 } else { 100.0 * t.split(' ').count() as f32 }
-        }));
+        s.text_width = Some(std::sync::Arc::new(
+            |t: &str, _: &gridcraft_engine::model::Font, _: bool| {
+                if t == " " { 10.0 } else { 100.0 * t.split(' ').count() as f32 }
+            },
+        ));
         s.execute("home.columnWidth", json!({"cols": "A:A", "width": width})).unwrap();
         s.execute("range.setValues", json!({"range": "A1", "values": [["aaa bbb"]]})).unwrap();
         s.execute("home.wrapText", json!({"range": "A1", "on": true})).unwrap();

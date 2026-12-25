@@ -28,7 +28,10 @@ fn wrapped_row_fits_word_wrapped_lines() {
     // A line is ~1.8 × the font size (19.8 px at Excel's 11 pt, 18 at StarSheets' 10 pt), so 4
     // lines need ~4 lines' height vs ~3 for the old estimate.
     let line = gridcraft_engine::model::DEFAULT_FONT_SIZE * 1.8;
-    assert!(wrapped >= 4.0 * line - 2.0 && wrapped > plain + 2.0 * line, "4 word-wrapped lines must grow the row to ~4 line heights: plain={plain}, wrapped={wrapped}");
+    assert!(
+        wrapped >= 4.0 * line - 2.0 && wrapped > plain + 2.0 * line,
+        "4 word-wrapped lines must grow the row to ~4 line heights: plain={plain}, wrapped={wrapped}"
+    );
 }
 
 #[test]

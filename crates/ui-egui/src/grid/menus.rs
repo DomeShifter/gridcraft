@@ -221,7 +221,8 @@ fn sheets_filter_menu(
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    let all = ui.add(egui::Label::new(egui::RichText::new(format!("Select all {shown}")).color(link).underline()).sense(Sense::click()));
+                    let all =
+                        ui.add(egui::Label::new(egui::RichText::new(format!("Select all {shown}")).color(link).underline()).sense(Sense::click()));
                     ui.label(egui::RichText::new("-").color(link));
                     let none = ui.add(egui::Label::new(egui::RichText::new("Clear").color(link).underline()).sense(Sense::click()));
                     if all.clicked() || none.clicked() {
@@ -249,7 +250,13 @@ fn sheets_filter_menu(
                             let c = r.left_center() + vec2(14.0, 0.0);
                             ui.painter().line(vec![c + vec2(-5.0, 0.0), c + vec2(-1.5, 3.5), c + vec2(5.5, -4.0)], Stroke::new(1.6, tok.text));
                         }
-                        ui.painter().text(r.left_center() + vec2(36.0, 0.0), egui::Align2::LEFT_CENTER, v.as_str(), egui::FontId::proportional(14.0), tok.text);
+                        ui.painter().text(
+                            r.left_center() + vec2(36.0, 0.0),
+                            egui::Align2::LEFT_CENTER,
+                            v.as_str(),
+                            egui::FontId::proportional(14.0),
+                            tok.text,
+                        );
                         if resp.clicked() {
                             *on = !*on;
                         }
@@ -265,11 +272,26 @@ fn sheets_filter_menu(
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.add_space(W - 200.0);
-                if ui.add(egui::Button::new(egui::RichText::new("Cancel").color(GREEN)).fill(egui::Color32::WHITE).stroke(Stroke::new(1.0, egui::Color32::from_gray(0xC4))).corner_radius(4.0).min_size(vec2(84.0, 36.0))).clicked() {
+                if ui
+                    .add(
+                        egui::Button::new(egui::RichText::new("Cancel").color(GREEN))
+                            .fill(egui::Color32::WHITE)
+                            .stroke(Stroke::new(1.0, egui::Color32::from_gray(0xC4)))
+                            .corner_radius(4.0)
+                            .min_size(vec2(84.0, 36.0)),
+                    )
+                    .clicked()
+                {
                     close = true;
                 }
                 let any = checks.iter().any(|(_, on)| *on);
-                let ok = ui.add_enabled(any, egui::Button::new(egui::RichText::new("OK").color(egui::Color32::WHITE)).fill(GREEN).corner_radius(4.0).min_size(vec2(64.0, 36.0)));
+                let ok = ui.add_enabled(
+                    any,
+                    egui::Button::new(egui::RichText::new("OK").color(egui::Color32::WHITE))
+                        .fill(GREEN)
+                        .corner_radius(4.0)
+                        .min_size(vec2(64.0, 36.0)),
+                );
                 if ok.clicked() || (enter && any) {
                     let blanks = checks.iter().any(|(v, on)| v == "(Blanks)" && *on);
                     let vals: Vec<String> = checks.iter().filter(|(v, on)| *on && v != "(Blanks)").map(|(v, _)| v.clone()).collect();
@@ -424,31 +446,31 @@ pub(super) fn context_menu(app: &mut SheetApp, ui: &mut egui::Ui) {
                     ("Filter by cell value", "ui:filterValue"),
                     ("Define named range", "ui:defineName"),
                 ]
-            } else { vec![
-                ("Cut", "edit.cut"),
-                ("Copy", "edit.copy"),
-                ("Paste", "edit.paste"),
-                ("Paste Special…", "ui:pasteSpecial"),
-                ("-", ""),
-                ("Insert…", "ui:insertCells"),
-                ("Delete…", "ui:deleteCells"),
-                ("Clear Contents", "edit.clearContents"),
-                ("-", ""),
-                ("Filter by Selected Cell's Value", "ui:filterValue"),
-                ("Sort A to Z", "data.sortAscending"),
-                ("Sort Z to A", "data.sortDescending"),
-                ("-", ""),
-                ("New Comment", "ui:newComment"),
-                ("New Note", "ui:newNote"),
-                ("-", ""),
-                ("Format Cells…", "ui:formatCells"),
-                ("Pick From Drop-down List…", "ui:pickList"),
-                ("Define Name…", "ui:defineName"),
-                ("Link…", "ui:insertLink"),
-            ] };
-            if !sheets
-                && let Some(item) = insert_copied
-            {
+            } else {
+                vec![
+                    ("Cut", "edit.cut"),
+                    ("Copy", "edit.copy"),
+                    ("Paste", "edit.paste"),
+                    ("Paste Special…", "ui:pasteSpecial"),
+                    ("-", ""),
+                    ("Insert…", "ui:insertCells"),
+                    ("Delete…", "ui:deleteCells"),
+                    ("Clear Contents", "edit.clearContents"),
+                    ("-", ""),
+                    ("Filter by Selected Cell's Value", "ui:filterValue"),
+                    ("Sort A to Z", "data.sortAscending"),
+                    ("Sort Z to A", "data.sortDescending"),
+                    ("-", ""),
+                    ("New Comment", "ui:newComment"),
+                    ("New Note", "ui:newNote"),
+                    ("-", ""),
+                    ("Format Cells…", "ui:formatCells"),
+                    ("Pick From Drop-down List…", "ui:pickList"),
+                    ("Define Name…", "ui:defineName"),
+                    ("Link…", "ui:insertLink"),
+                ]
+            };
+            if !sheets && let Some(item) = insert_copied {
                 items.insert(6, item);
             }
             if link.is_some()

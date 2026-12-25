@@ -419,9 +419,11 @@ pub fn resolve(wb: &Workbook, sheet: usize, chart: &Chart) -> ChartData {
         let base = palette.clone();
         palette = (0..n.min(4096))
             .map(|j| {
-                chart.point_colors.get(j).and_then(|c| c.as_ref()).and_then(|c| c.resolve(&wb.theme)).map(|[r, g, b]| [r, g, b, 0xFF]).unwrap_or_else(|| {
-                    if base.is_empty() { series_color(&wb.theme, j) } else { base[j % base.len()] }
-                })
+                chart.point_colors.get(j).and_then(|c| c.as_ref()).and_then(|c| c.resolve(&wb.theme)).map(|[r, g, b]| [r, g, b, 0xFF]).unwrap_or_else(
+                    || {
+                        if base.is_empty() { series_color(&wb.theme, j) } else { base[j % base.len()] }
+                    },
+                )
             })
             .collect();
         if let (Some(first), Some(Some(c))) = (series.first_mut(), chart.point_colors.first()) {

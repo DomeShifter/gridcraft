@@ -73,7 +73,20 @@ pub(super) fn in_cell_editor(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, s
 
 /// Paints the in-cell editor `w` x `h` from the cell's top left and runs the text field in it.
 #[allow(clippy::too_many_arguments)]
-fn draw_in_cell_editor(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, sh: &Sheet, wb: &Workbook, cell: CellRef, rect: Rect, st: &gridcraft_engine::model::Style, font: FontId, wrap: bool, w: f32, h: f32) {
+fn draw_in_cell_editor(
+    app: &mut SheetApp,
+    ui: &mut egui::Ui,
+    geo: &Geo,
+    sh: &Sheet,
+    wb: &Workbook,
+    cell: CellRef,
+    rect: Rect,
+    st: &gridcraft_engine::model::Style,
+    font: FontId,
+    wrap: bool,
+    w: f32,
+    h: f32,
+) {
     // Grows to the left on a right-to-left sheet.
     let erect = geo.mirror_rect(Rect::from_min_size(rect.min, vec2(w, h)));
     let fill = match st.fill.pattern {
@@ -204,7 +217,11 @@ pub(super) fn list_picker(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, was_
     // picks, Esc closes (see popup_dismissed).
     let rows = items.len() + usize::from(look.is_some());
     let (down, up, enter) = ui.input_mut(|i| {
-        (i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown), i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp), i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
+        (
+            i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
+            i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+            i.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
+        )
     });
     if rows > 0 && down {
         app.grid.list_key = Some(app.grid.list_key.map_or(0, |k| (k + 1).min(rows - 1)));
@@ -223,7 +240,11 @@ pub(super) fn list_picker(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, was_
                 None => r.width().max(100.0),
             };
             ui.set_min_width(width);
-            let visibility = if look.is_some() { egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded } else { egui::scroll_area::ScrollBarVisibility::default() };
+            let visibility = if look.is_some() {
+                egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded
+            } else {
+                egui::scroll_area::ScrollBarVisibility::default()
+            };
             egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height).scroll_bar_visibility(visibility).show(ui, |ui| {
                 for (k, it) in items.iter().enumerate() {
                     let on = key == Some(k);
@@ -246,7 +267,9 @@ pub(super) fn list_picker(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, was_
                             ui.add_sized([width, h], egui::Checkbox::new(&mut ticked, it.as_str()))
                         }
                         Some(l) => ui.add_sized([width, 32.0], (l.list_row)(it.as_str()).selected(on)),
-                        None => ui.add(egui::Button::new(it.as_str()).frame_when_inactive(false).selected(on).min_size(vec2(width, LIST_PICKER_ROW_H))),
+                        None => {
+                            ui.add(egui::Button::new(it.as_str()).frame_when_inactive(false).selected(on).min_size(vec2(width, LIST_PICKER_ROW_H)))
+                        }
                     };
                     if on && (up || down) {
                         row.scroll_to_me(None);
@@ -259,7 +282,10 @@ pub(super) fn list_picker(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, was_
             // Sheets: under the choices, a way to the rule itself.
             if let Some(l) = look {
                 (l.sep)(ui);
-                if ui.add_sized([width, 32.0], (l.list_row)("Edit rule").wrap_mode(egui::TextWrapMode::Extend).selected(key == Some(items.len()))).clicked() {
+                if ui
+                    .add_sized([width, 32.0], (l.list_row)("Edit rule").wrap_mode(egui::TextWrapMode::Extend).selected(key == Some(items.len())))
+                    .clicked()
+                {
                     chosen = Some(items.len());
                 }
             }

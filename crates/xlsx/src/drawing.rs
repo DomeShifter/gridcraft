@@ -186,7 +186,9 @@ pub fn read_drawing(cx: &mut Ctx<'_>, part: &str, sheet: &mut Sheet) -> Result<(
                     if let Some(at) = google_cell_picture(a, sheet)
                         && matches!(mime, "image/png" | "image/jpeg")
                     {
-                        sheet.cell_pictures.insert(at, std::sync::Arc::new(gridcraft_model::CellPicture { data: data.to_vec(), mime: mime.to_string(), alt }));
+                        sheet
+                            .cell_pictures
+                            .insert(at, std::sync::Arc::new(gridcraft_model::CellPicture { data: data.to_vec(), mime: mime.to_string(), alt }));
                         continue;
                     }
                     let id = cx.next_object_id();

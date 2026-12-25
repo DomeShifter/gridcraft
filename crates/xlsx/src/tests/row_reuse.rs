@@ -45,7 +45,10 @@ fn each_row_gets_only_its_own_children() {
     for (r, items) in &got {
         let alone = format!(
             r#"<worksheet><sheetData>{}</sheetData></worksheet>"#,
-            xml.split("<row ").filter(|p| p.starts_with(&format!("r=\"{r}\""))).map(|p| format!("<row {}", p.split("</sheetData>").next().unwrap().trim())).collect::<String>()
+            xml.split("<row ")
+                .filter(|p| p.starts_with(&format!("r=\"{r}\"")))
+                .map(|p| format!("<row {}", p.split("</sheetData>").next().unwrap().trim()))
+                .collect::<String>()
         );
         assert_eq!(&rows(&alone)[0].1, items, "row {r}");
     }

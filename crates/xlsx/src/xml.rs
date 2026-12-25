@@ -440,7 +440,10 @@ fn parse_inner(xml: &[u8], split: &[&str], bare: bool, reuse: bool, cb: &mut Row
                 kept_at_start.push(kept);
             }
             Event::Empty(e) => {
-                if bare && let Some(Some(list)) = items.last_mut() && let Some(cell) = BareCell::parse(&e) {
+                if bare
+                    && let Some(Some(list)) = items.last_mut()
+                    && let Some(cell) = BareCell::parse(&e)
+                {
                     // Counted exactly as the element it stands for.
                     kept = kept.saturating_add(1);
                     if kept > MAX_XML_NODES {

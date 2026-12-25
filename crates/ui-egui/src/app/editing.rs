@@ -63,7 +63,11 @@ impl SheetApp {
                 Some(c) if c.formula.is_some() => {
                     let shown = formula_locale::display(&c.input_text(), locale, &d.wb, d.wb.active_sheet());
                     // A legacy (Excel) array formula edits as ARRAYFORMULA(…) in Sheets mode.
-                    if self.ui.sheets_keys && c.formula.as_ref().is_some_and(|f| f.array.is_some()) { crate::formula_bar::sheets_array_wrap(&shown) } else { shown }
+                    if self.ui.sheets_keys && c.formula.as_ref().is_some_and(|f| f.array.is_some()) {
+                        crate::formula_bar::sheets_array_wrap(&shown)
+                    } else {
+                        shown
+                    }
                 }
                 _ => gridcraft_engine::display::edit_text(&d.wb, sh, at),
             }

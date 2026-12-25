@@ -210,7 +210,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Delete Comment",
             ["Review", "Comments"],
             None,
-            "{cell?, was?: only a note with this text, of?: the thread's id, seen?: the threads as they were}",
+            "{cell?, was?: only a note with this text, of?: the thread's id, seen?: the notes and comments as they were}",
             has_doc,
             delete_comment
         ),
@@ -1660,8 +1660,7 @@ fn resolve_comment(s: &mut Session, p: &Json) -> Result<Json> {
     })
 }
 
-/// Answers with what stood in the threads it deleted (`seen`), which goes along to wherever the
-/// command runs again: there it deletes only the same, not a reply the person never saw.
+/// Deletes the notes and comments as the person saw them (`seen`); one that was changed since stays.
 fn delete_comment(s: &mut Session, p: &Json) -> Result<Json> {
     let sheet = target_sheet(s, p)?;
     let ranges = target_ranges(s, p)?;
@@ -1669,26 +1668,22 @@ fn delete_comment(s: &mut Session, p: &Json) -> Result<Json> {
     let commenting = s.commenting();
     // An emptied note: only the note the person emptied goes, not one somebody changed since.
     let was = str_param(p, "was").map(str::to_string);
-    let of = str_param(p, "of").filter(|of| !of.is_empty()).map(str::to_string);
-    let seen = str_param(p, "seen").map(str::to_string);
-    edit(s, |cx| {
-        let comments = &mut cx.sheet_mut(sheet)?.comments;
-        let one = match &of {
-            Some(of) => Some(thread_at(comments, ranges.first().map_or(CellRef::new(0, 0), |r| r.start), Some(of))?),
-            None => None,
-        };
-        let goes = |at: &CellRef, v: &Comment| {
-            one.map_or_else(|| ranges.iter().any(|r| r.contains(*at)), |one| one == *at)
-                && (v.threaded || !commenting)
-                && was.as_ref().is_none_or(|was| !v.threaded && v.text == *was)
-        };
-        let threads: Vec<&Comment> = comments.iter().filter(|(at, c)| c.threaded && goes(at, c)).map(|(_, c)| c).collect();
-        let now = (!threads.is_empty()).then(|| gridcraft_model::threads::threads_mark(threads));
-        if seen.is_some() && seen != now {
-            return Err(EngineError::Other(crate::COMMENT_NOT_DELETED.into()));
+    let one = match str_param(p, "of").filter(|of| !of.is_empty()) {
+        Some(of) => {
+            let sh = s.doc()?.wb.sheet(sheet).ok_or_else(|| bad("sheet", "no such sheet"))?;
+            Some(thread_at(&sh.comments, ranges.first().map_or(CellRef::new(0, 0), |r| r.start), Some(of))?)
         }
-        comments.retain(|at, c| !goes(at, c));
-        Ok(now.map_or(Json::Null, |seen| json!({"seen": seen})))
+        None => None,
+    };
+    let about =
+        |at: &CellRef, c: &Comment| one.map_or_else(|| ranges.iter().any(|r| r.contains(*at)), |one| one == *at) && (c.threaded || !commenting);
+    let judged = super::seen::judge(s, p, sheet, was.as_deref(), about)?;
+    if !judged.any && !judged.stay.is_empty() {
+        return Ok(judged.seen); // nothing changes, so nothing to undo
+    }
+    edit(s, |cx| {
+        cx.sheet_mut(sheet)?.comments.retain(|at, c| !about(at, c) || judged.stay.binary_search(at).is_ok());
+        Ok(judged.seen)
     })
 }
 
@@ -1929,7 +1924,8 @@ fn add_cf(s: &mut Session, p: &Json) -> Result<Json> {
         "colorScale" if rule.get("stops").and_then(Json::as_array).is_some_and(|a| (2..=3).contains(&a.len())) => {
             let mut stops = Vec::new();
             for stop in rule.get("stops").and_then(Json::as_array).into_iter().flatten() {
-                let color = super::format::color_param(stop.get("color")).ok_or_else(|| bad("home.conditionalFormat", "each colour-scale stop needs a colour"))?;
+                let color = super::format::color_param(stop.get("color"))
+                    .ok_or_else(|| bad("home.conditionalFormat", "each colour-scale stop needs a colour"))?;
                 stops.push((value_kind(Some(stop), CfValueKind::Min), color));
             }
             CfRule::ColorScale { stops }
@@ -2039,7 +2035,9 @@ fn manage_cf(s: &mut Session, p: &Json) -> Result<Json> {
         return Ok(json!({"rules": list}));
     }
     let set = match (u32_param(p, "set"), p.get("cf")) {
-        (Some(i), Some(cf)) => Some((i as usize, serde_json::from_value::<CondFormat>(cf.clone()).map_err(|e| bad("home.manageRules", e.to_string()))?)),
+        (Some(i), Some(cf)) => {
+            Some((i as usize, serde_json::from_value::<CondFormat>(cf.clone()).map_err(|e| bad("home.manageRules", e.to_string()))?))
+        }
         (Some(_), None) => return Err(bad("home.manageRules", "`set` needs `cf`")),
         _ => None,
     };

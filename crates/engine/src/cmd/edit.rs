@@ -21,7 +21,7 @@ mod paste_special;
 mod selection;
 
 use cell::{cell_set, range_fill, range_set_values};
-pub(crate) use cell::{check_arg_counts, input_to_cell, typed_input_to_cell, is_formula_input, json_to_input, parse_typed_formula};
+pub(crate) use cell::{check_arg_counts, input_to_cell, is_formula_input, json_to_input, parse_typed_formula, typed_input_to_cell};
 #[cfg(test)]
 pub(crate) use clipboard::parse_tsv;
 use clipboard::{clear_clipboard, copy, cut, paste, range_move};
@@ -283,7 +283,7 @@ fn clear(s: &mut Session, p: &Json, what: &str) -> Result<Json> {
             return Ok(Json::Null);
         }
     }
-        // Notes and links aren't cell contents, so the cell comparison that guards a protected sheet
+    // Notes and links aren't cell contents, so the cell comparison that guards a protected sheet
     // doesn't see them go: a locked cell's are refused here, stored cell or not.
     if matches!(what, "all" | "comments" | "hyperlinks") {
         let d = s.doc()?;
@@ -302,6 +302,20 @@ fn clear(s: &mut Session, p: &Json, what: &str) -> Result<Json> {
             }
         }
     }
+    // Notes and comments go only as the person saw them (StarSheets card 580).
+    let judged = if matches!(what, "all" | "comments") {
+        let sh = s.doc()?.wb.sheet(sheet);
+        let skips: Vec<_> = ranges.iter().map(|&r| (r, sh.map(|sh| filtered_rows(sh, r)).unwrap_or_default())).collect();
+        Some(super::seen::judge(s, p, sheet, None, |c, _| skips.iter().any(|(r, skip)| r.contains(*c) && !skip.contains(&c.row)))?)
+    } else {
+        None
+    };
+    if what == "comments"
+        && let Some(judged) = judged.as_ref().filter(|j| !j.any && !j.stay.is_empty())
+    {
+        return Ok(judged.seen.clone()); // nothing changes, so nothing to undo
+    }
+    let stays = |c: &CellRef| judged.as_ref().is_some_and(|j| j.stay.binary_search(c).is_ok());
     edit(s, |cx| {
         for &whole in &ranges {
             // Cells are only stored inside the used range. Notes and links are kept apart from
@@ -338,7 +352,7 @@ fn clear(s: &mut Session, p: &Json, what: &str) -> Result<Json> {
                 .wb
                 .sheet(sheet)
                 .map(|sh| {
-                    let notes = matches!(what, "all" | "comments").then(|| sh.comments.keys()).into_iter().flatten();
+                    let notes = matches!(what, "all" | "comments").then(|| sh.comments.keys().filter(|c| !stays(c))).into_iter().flatten();
                     let links = matches!(what, "all" | "hyperlinks").then(|| sh.hyperlinks.keys()).into_iter().flatten();
                     notes.chain(links).copied().filter(|c| cleared(*c)).collect()
                 })
@@ -361,7 +375,7 @@ fn clear(s: &mut Session, p: &Json, what: &str) -> Result<Json> {
                 }
             }
             if matches!(what, "all" | "comments") {
-                sh.comments.retain(|c, _| !cleared(*c));
+                sh.comments.retain(|c, _| !cleared(*c) || stays(c));
             }
             if matches!(what, "all" | "hyperlinks") {
                 sh.hyperlinks.retain(|c, _| !cleared(*c));
@@ -389,7 +403,7 @@ fn clear(s: &mut Session, p: &Json, what: &str) -> Result<Json> {
                 }
             }
         }
-        Ok(Json::Null)
+        Ok(judged.as_ref().map_or(Json::Null, |j| j.seen.clone()))
     })
 }
 

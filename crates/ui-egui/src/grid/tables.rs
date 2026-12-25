@@ -72,7 +72,14 @@ pub(super) fn paint_filter_button(p: &Painter, r: Rect, filtered: bool) {
         if filtered {
             let (c, w, h) = (r.center(), r.width() * 0.36, r.height() * 0.34);
             p.add(egui::Shape::convex_polygon(
-                vec![c + vec2(-w, -h), c + vec2(w, -h), c + vec2(w * 0.25, 0.0), c + vec2(w * 0.25, h), c + vec2(-w * 0.25, h * 0.7), c + vec2(-w * 0.25, 0.0)],
+                vec![
+                    c + vec2(-w, -h),
+                    c + vec2(w, -h),
+                    c + vec2(w * 0.25, 0.0),
+                    c + vec2(w * 0.25, h),
+                    c + vec2(-w * 0.25, h * 0.7),
+                    c + vec2(-w * 0.25, 0.0),
+                ],
                 green,
                 Stroke::NONE,
             ));

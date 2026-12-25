@@ -3,8 +3,8 @@
 use gridcraft_core::{Array, CellError, DateSystem, Value};
 
 use crate::google::{
-    Op, array_constrain, average_weighted, binary, countunique, epochtodate, flatten, is_between, is_date, is_date_format, is_email, is_url, join, parser_identity,
-    regexextract, regexmatch, split, to_text, unary_percent, uminus, uplus,
+    Op, array_constrain, average_weighted, binary, countunique, epochtodate, flatten, is_between, is_date, is_date_format, is_email, is_url, join,
+    parser_identity, regexextract, regexmatch, split, to_text, uminus, unary_percent, uplus,
 };
 
 fn t(s: &str) -> Value {

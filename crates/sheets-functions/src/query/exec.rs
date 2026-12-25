@@ -23,9 +23,8 @@ pub fn run(data: &Array, src: &str, headers: Option<i64>, first_col: Option<u32>
         _ => guess_headers(data, rows),
     };
     // A column's label: its header cells, joined by spaces.
-    let labels: Vec<String> = (0..cols)
-        .map(|c| (0..header_rows).map(|r| cell(r, c).display()).filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join(" "))
-        .collect();
+    let labels: Vec<String> =
+        (0..cols).map(|c| (0..header_rows).map(|r| cell(r, c).display()).filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join(" ")).collect();
     // Values, with each column given one type (the most common): other values become null, as
     // in Sheets.
     let mut table: Vec<Vec<V>> = (header_rows..rows).map(|r| (0..cols).map(|c| to_v(&cell(r, c))).collect()).collect();
@@ -39,7 +38,13 @@ pub fn run(data: &Array, src: &str, headers: Option<i64>, first_col: Option<u32>
                 V::Null => {}
             }
         }
-        let keep = if n >= s && n >= b { 0 } else if s >= b { 1 } else { 2 };
+        let keep = if n >= s && n >= b {
+            0
+        } else if s >= b {
+            1
+        } else {
+            2
+        };
         for row in &mut table {
             let kind = match row[c] {
                 V::Num(_) => 0,
@@ -428,7 +433,13 @@ fn v_text(v: &V) -> String {
         V::Null => String::new(),
         V::Num(n) => Value::number(*n).display(),
         V::Str(s) => s.clone(),
-        V::Bool(b) => if *b { "TRUE".into() } else { "FALSE".into() },
+        V::Bool(b) => {
+            if *b {
+                "TRUE".into()
+            } else {
+                "FALSE".into()
+            }
+        }
     }
 }
 
@@ -440,7 +451,9 @@ fn output(v: V, format: Option<&str>) -> Value {
         V::Bool(b) => Value::Bool(b),
     };
     match format {
-        Some(f) if value != Value::Empty => gridcraft_numfmt::text_function(&value, f, gridcraft_core::date::DateSystem::default()).map_or(value, |s| Value::Text(s.into())),
+        Some(f) if value != Value::Empty => {
+            gridcraft_numfmt::text_function(&value, f, gridcraft_core::date::DateSystem::default()).map_or(value, |s| Value::Text(s.into()))
+        }
         _ => value,
     }
 }
@@ -451,7 +464,8 @@ fn guess_headers(data: &Array, rows: usize) -> usize {
     if rows < 2 {
         return 0;
     }
-    let first_all_text = (0..data.cols).all(|c| matches!(data.get(0, c), Some(Value::Text(t)) if !t.is_empty()) || data.get(0, c).is_none_or(is_blank));
+    let first_all_text =
+        (0..data.cols).all(|c| matches!(data.get(0, c), Some(Value::Text(t)) if !t.is_empty()) || data.get(0, c).is_none_or(is_blank));
     let any_text = (0..data.cols).any(|c| matches!(data.get(0, c), Some(Value::Text(t)) if !t.is_empty()));
     let below_not_text = (0..data.cols).any(|c| (1..rows).any(|r| matches!(data.get(r, c), Some(Value::Number(_) | Value::Bool(_)))));
     usize::from(first_all_text && any_text && below_not_text)

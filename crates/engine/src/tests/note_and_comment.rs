@@ -247,20 +247,39 @@ fn note_and_comment_words_never_stand_under_somebody_elses_name() {
     assert_eq!(first(&[json!({"cell": "B2", "text": "Ann again", "was": "Ann's words", "author": "Ann"})]), is("Ann", "Ann again"));
 }
 
-/// Deleted as the person saw it: a reply that came meanwhile stops it, there and wherever the
-/// command runs again.
+/// Deleted as the person saw it: with a reply that came meanwhile it stays, and `kept` tells.
 #[test]
 fn note_and_comment_a_thread_with_an_unseen_reply_is_not_deleted() {
     let mut s = two_alike();
     let seen = s.execute("review.deleteComment", json!({"cell": "B2"})).unwrap()["seen"].clone();
+    assert_eq!(s.kept, None);
     run(&mut s, "edit.undo", json!({}));
     run(&mut s, "review.replyComment", json!({"cell": "B2", "text": "wait", "author": "Ann"}));
-    let e = refused(&mut s, "review.deleteComment", json!({"cell": "B2", "seen": seen}));
-    assert!(e.contains("was not deleted"), "{e}");
+    let was = s.doc().unwrap().wb.clone();
+    run(&mut s, "review.deleteComment", json!({"cell": "B2", "seen": seen}));
+    assert_eq!(s.kept.take().map(|k| (k.cells, k.gone)), Some((vec![(at("B2"), false)], 0)));
+    assert!(std::sync::Arc::ptr_eq(&was, &s.doc().unwrap().wb), "nothing to undo");
     assert_eq!(on(&s, "B2").unwrap().replies.len(), 2);
     run(&mut s, "edit.undo", json!({}));
     run(&mut s, "review.deleteComment", json!({"cell": "B2", "seen": seen}));
     assert_eq!(on(&s, "B2"), None, "as it was seen");
+}
+
+/// Something arrived while a menu was open: the delete is judged by what stood there before. And
+/// what is told: which stayed, whether a note was deleted there, how many went.
+#[test]
+fn note_and_comment_a_delete_from_an_open_menu() {
+    let mut s = with_note("mine");
+    run(&mut s, "review.newNote", json!({"cell": "B3", "text": "old"}));
+    s.looked_at = Some(s.doc().unwrap().wb.clone());
+    run(&mut s, "review.newComment", json!({"cell": "B3", "text": "why?", "author": "Ben", "new": true}));
+    run(&mut s, "review.deleteComment", json!({"range": "B2:B3"}));
+    let kept = crate::KeptComments { sheet: "Sheet1".into(), cells: vec![(at("B3"), true)], gone: 1 };
+    assert_eq!(s.kept.take(), Some(kept));
+    assert_eq!((on(&s, "B2"), entries(&on(&s, "B3").unwrap()).len()), (None, 2));
+    s.looked_at = None;
+    run(&mut s, "review.deleteComment", json!({"range": "B2:B3"}));
+    assert_eq!((on(&s, "B3"), s.kept.take()), (None, None));
 }
 
 /// Every way to delete, on notes and a comment that somebody changed, commented on or wrote since:

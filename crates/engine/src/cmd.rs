@@ -20,6 +20,7 @@ pub mod pivot;
 pub mod print;
 pub mod python;
 pub mod review;
+mod seen;
 pub mod sheet;
 pub mod slicer;
 pub mod solver;
