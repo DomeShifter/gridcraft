@@ -263,6 +263,61 @@ fn note_and_comment_a_thread_with_an_unseen_reply_is_not_deleted() {
     assert_eq!(on(&s, "B2"), None, "as it was seen");
 }
 
+/// Every way to delete, on notes and a comment that somebody changed, commented on or wrote since:
+/// those stay, the others go, and one Undo brings those back.
+#[test]
+fn note_and_comment_a_delete_leaves_what_was_not_seen() {
+    let make = || {
+        let mut s = with_note("mine");
+        for (cell, text) in [("B3", "changed"), ("B4", "commented on")] {
+            run(&mut s, "review.newNote", json!({"cell": cell, "text": text, "author": "Ann"}));
+        }
+        run(&mut s, "review.newComment", json!({"cell": "B5", "text": "thread", "author": "Ann", "new": true}));
+        s
+    };
+    for id in ["review.deleteComment", "edit.clearAll", "edit.clearComments"] {
+        let mut s = make();
+        s.sync_log = Some(Vec::new());
+        run(&mut s, id, json!({"range": "B2:B6"}));
+        assert!(s.doc().unwrap().wb.active().unwrap().comments.is_empty(), "{id}: as it was seen");
+        let sent = s.sync_log.take().unwrap().remove(0).params;
+
+        let mut there = make();
+        run(&mut there, "review.newNote", json!({"cell": "B3", "text": "Ben's words", "was": "changed"}));
+        run(&mut there, "review.newComment", json!({"cell": "B4", "text": "why?", "author": "Ben", "new": true}));
+        run(&mut there, "review.replyComment", json!({"cell": "B5", "text": "wait", "author": "Ben"}));
+        run(&mut there, "review.newNote", json!({"cell": "B6", "text": "new", "was": ""}));
+        let before = there.doc().unwrap().wb.active().unwrap().comments.clone();
+        run(&mut there, id, sent);
+        let left: Vec<String> = there.doc().unwrap().wb.active().unwrap().comments.keys().map(CellRef::a1).collect();
+        assert_eq!(left, ["B3", "B4", "B5", "B6"], "{id}");
+        for cell in ["B3", "B4", "B5", "B6"] {
+            assert_eq!(on(&there, cell).as_ref(), before.get(&at(cell)), "{id}: {cell} is as it was");
+        }
+        run(&mut there, "edit.undo", json!({}));
+        assert_eq!(there.doc().unwrap().wb.active().unwrap().comments, before, "{id}: undone");
+        // Seen now: a second delete takes them all.
+        run(&mut there, "edit.redo", json!({}));
+        run(&mut there, id, json!({"range": "B2:B6"}));
+        assert!(there.doc().unwrap().wb.active().unwrap().comments.is_empty(), "{id}: a second time");
+    }
+}
+
+/// A note put on a cell since the person cleared it, seeing none there.
+#[test]
+fn note_and_comment_clear_leaves_a_note_that_came_since() {
+    let mut s = s();
+    run(&mut s, "cell.set", json!({"cell": "B2", "input": "5"}));
+    s.sync_log = Some(Vec::new());
+    run(&mut s, "edit.clearAll", json!({"range": "B2"}));
+    let sent = s.sync_log.take().unwrap().remove(0).params;
+    let mut there = with_note("Ann's words");
+    run(&mut there, "cell.set", json!({"cell": "B2", "input": "5"}));
+    run(&mut there, "edit.clearAll", sent);
+    assert_eq!(on(&there, "B2").map(|c| c.text).as_deref(), Some("Ann's words"));
+    assert!(there.doc().unwrap().wb.active().unwrap().cell(at("B2")).is_none(), "the cell itself is cleared");
+}
+
 /// What a person can type into a note or a comment is the same after a save. (Characters that XML
 /// can't hold, such as a bell, are left out of a comment.)
 #[test]
