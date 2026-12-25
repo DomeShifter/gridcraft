@@ -71,7 +71,7 @@ fn note_and_comment_an_empty_note_and_one_without_a_name() {
     // Written here without a name: the host's program name is nobody's.
     run(&mut s, "review.newNote", json!({"cell": "C3", "text": "a note"}));
     run(&mut s, "review.newComment", json!({"cell": "C3", "text": "first", "author": "Ben"}));
-    assert_eq!(entries(&on(&s, "C3").unwrap()), [("Unknown", "a note"), ("Ben", "first")]);
+    assert_eq!(entries(&on(&s, "C3").unwrap()), [("Note", "a note"), ("Ben", "first")]);
 }
 
 /// Two people start a comment on the same cell; the second one arrives when the first is there.
@@ -133,4 +133,147 @@ fn note_and_comment_deleting_a_note_changed_meanwhile_keeps_it() {
     run(&mut s, "review.newComment", json!({"cell": "B2", "text": "one", "author": "Ben"}));
     run(&mut s, "review.deleteComment", json!({"cell": "B2", "was": "one"}));
     assert!(on(&s, "B2").is_some());
+}
+
+/// The thread's id, as a save holds it ("" = none).
+fn id(s: &Session, a: &str) -> String {
+    let c = serde_json::to_value(on(s, a).unwrap_or_else(|| panic!("nothing on {a}"))).unwrap();
+    c["id"].as_str().unwrap_or("").to_string()
+}
+
+fn refused(s: &mut Session, id: &str, p: Json) -> String {
+    s.execute(id, p).expect_err(id).to_string()
+}
+
+/// Two notes nobody signed, each made a thread by a comment of Ben's: no name or date tells them apart.
+fn two_alike() -> Session {
+    let mut s = s();
+    for cell in ["B2", "B3"] {
+        run(&mut s, "review.newNote", json!({"cell": cell, "text": "check this"}));
+        run(&mut s, "review.newComment", json!({"cell": cell, "text": "why?", "author": "Ben"}));
+    }
+    s
+}
+
+#[test]
+fn note_and_comment_threads_that_look_the_same_have_their_own_ids() {
+    let mut s = two_alike();
+    let (two, three) = (id(&s, "B2"), id(&s, "B3"));
+    assert!(!two.is_empty() && !three.is_empty() && two != three, "{two} {three}");
+    // Row 2 goes, and the other thread lies in its place: nothing meant for the first reaches it.
+    run(&mut s, "home.deleteRows", json!({"rows": "2:2"}));
+    assert_eq!(id(&s, "B2"), three, "it keeps its id where it moves");
+    let before = on(&s, "B2");
+    for (command, p) in [
+        ("review.replyComment", json!({"cell": "B2", "text": "late", "author": "Ann", "of": two})),
+        ("review.newComment", json!({"cell": "B2", "text": "late", "was": "check this", "of": two})),
+        ("review.resolveComment", json!({"cell": "B2", "of": two})),
+        ("review.deleteComment", json!({"cell": "B2", "of": two})),
+    ] {
+        let e = refused(&mut s, command, p);
+        assert!(e.contains(crate::COMMENT_CHANGED), "{command}: {e}");
+        assert_eq!(on(&s, "B2"), before, "{command}");
+    }
+    // Meant for the one that moved, under its old cell: it finds it.
+    run(&mut s, "review.replyComment", json!({"cell": "B3", "text": "in time", "author": "Ann", "of": three}));
+    assert_eq!(entries(&on(&s, "B2").unwrap()).last(), Some(&("Ann", "in time")));
+    assert_eq!(id(&s, "B2"), three, "a reply changes nothing about it");
+}
+
+#[test]
+fn note_and_comment_an_id_lasts_through_the_file_and_a_copy_gets_its_own() {
+    let mut s = two_alike();
+    let ids = |wb: &gridcraft_model::Workbook| -> Vec<String> {
+        wb.sheets.iter().flat_map(|sh| sh.comments.values()).map(|c| serde_json::to_value(c).unwrap()["id"].as_str().unwrap_or("").to_string()).collect()
+    };
+    let mine = ids(&s.doc().unwrap().wb);
+    assert!(mine.iter().all(|i| !i.is_empty()));
+    let through = |wb: &gridcraft_model::Workbook| gridcraft_xlsx::read_xlsx(&gridcraft_xlsx::write_xlsx(wb).unwrap()).unwrap().0;
+    let back = through(&s.doc().unwrap().wb);
+    assert_eq!(ids(&back), mine);
+    assert_eq!(ids(&through(&back)), mine, "and a second time");
+    // Copied on the sheet, and with the sheet: the first keep theirs.
+    run(&mut s, "edit.copy", json!({"range": "B2"}));
+    run(&mut s, "edit.paste", json!({"at": "A1"}));
+    run(&mut s, "sheet.move", json!({"copy": true}));
+    let all = ids(&s.doc().unwrap().wb);
+    assert_eq!(all.len(), 6, "{all:?}");
+    assert_eq!(all.iter().collect::<std::collections::BTreeSet<_>>().len(), 6, "{all:?}");
+    let first: Vec<String> = s.doc().unwrap().wb.sheets[0].comments.iter().filter(|(c, _)| c.col == 1).map(|(_, c)| serde_json::to_value(c).unwrap()["id"].as_str().unwrap_or("").into()).collect();
+    assert_eq!(first, mine);
+    // Cut and pasted, or sorted with its row, it is the same thread.
+    run(&mut s, "sheet.activate", json!({"sheet": 0}));
+    run(&mut s, "edit.cut", json!({"range": "B3"}));
+    run(&mut s, "edit.paste", json!({"at": "D9"}));
+    assert_eq!(id(&s, "D9"), mine[1]);
+}
+
+/// The same commands in two copies of the workbook (a tab and the server) give the same ids.
+#[test]
+fn note_and_comment_everybody_gives_a_thread_the_same_id() {
+    let (a, b) = (two_alike(), two_alike());
+    assert_eq!((id(&a, "B2"), id(&a, "B3")), (id(&b, "B2"), id(&b, "B3")));
+    assert!(!id(&a, "B2").is_empty());
+}
+
+/// Words stand under a person's name only when that person wrote exactly those words.
+#[test]
+fn note_and_comment_words_never_stand_under_somebody_elses_name() {
+    let first = |write: &[Json]| {
+        let mut s = with_note("Ann's words");
+        for p in write {
+            run(&mut s, "review.newNote", p.clone());
+        }
+        run(&mut s, "review.newComment", json!({"cell": "B2", "text": "hm", "author": "Cy"}));
+        let c = on(&s, "B2").unwrap();
+        (c.author, c.text)
+    };
+    let is = |a: &str, t: &str| (a.to_string(), t.to_string());
+    assert_eq!(first(&[]), is("Ann", "Ann's words"));
+    assert_eq!(first(&[json!({"cell": "B2", "text": "Ben's words", "was": "Ann's words"})]), is("Note", "Ben's words"));
+    assert_eq!(first(&[json!({"cell": "B2", "text": "Ben's", "was": "", "author": "Ben"})]), is("Note", "Ann's words\n\nBen's"));
+    assert_eq!(first(&[json!({"cell": "B2", "text": "Ann's words", "was": "Ann's words", "author": "Ben"})]), is("Ann", "Ann's words"));
+    assert_eq!(first(&[json!({"cell": "B2", "text": "Ann again", "was": "Ann's words", "author": "Ann"})]), is("Ann", "Ann again"));
+}
+
+/// Deleted as the person saw it: a reply that came meanwhile stops it, there and wherever the
+/// command runs again.
+#[test]
+fn note_and_comment_a_thread_with_an_unseen_reply_is_not_deleted() {
+    let mut s = two_alike();
+    let seen = s.execute("review.deleteComment", json!({"cell": "B2"})).unwrap()["seen"].clone();
+    run(&mut s, "edit.undo", json!({}));
+    run(&mut s, "review.replyComment", json!({"cell": "B2", "text": "wait", "author": "Ann"}));
+    let e = refused(&mut s, "review.deleteComment", json!({"cell": "B2", "seen": seen}));
+    assert!(e.contains("was not deleted"), "{e}");
+    assert_eq!(on(&s, "B2").unwrap().replies.len(), 2);
+    run(&mut s, "edit.undo", json!({}));
+    run(&mut s, "review.deleteComment", json!({"cell": "B2", "seen": seen}));
+    assert_eq!(on(&s, "B2"), None, "as it was seen");
+}
+
+/// What a person can type or paste into a note or a comment is the same after a save.
+#[test]
+fn note_and_comment_texts_are_the_same_after_a_save() {
+    let texts = [
+        " two spaces  in front and behind  ", "\ttab\tand\ttab", "line\nline\n\nline\n", "\n\nempty lines first", "Ben:\nwords", "Ben: words",
+        "Ann:\nwords", "Ben:", "<b>&amp; \"quotes\" 'and'</b> ]]>", "_x0041_ and _x000D_", "=1+1", "'quoted", "\u{1F600} \u{5D0}\u{5D1} e\u{301} \u{200B}x",
+        "a\u{A0}b\u{2028}c", "a\r\nb", "bell\u{7}here",
+    ];
+    let mut changed = Vec::new();
+    for (i, text) in texts.iter().enumerate() {
+        let mut s = s();
+        run(&mut s, "review.newNote", json!({"cell": "A1", "text": text, "author": "Ben"}));
+        run(&mut s, "review.newNote", json!({"cell": "A2", "text": text, "author": ""}));
+        run(&mut s, "review.newComment", json!({"cell": "A3", "text": text, "author": "Ben"}));
+        run(&mut s, "review.replyComment", json!({"cell": "A3", "text": text, "author": "Ann"}));
+        let (back, _) = gridcraft_xlsx::read_xlsx(&gridcraft_xlsx::write_xlsx(&s.doc().unwrap().wb).unwrap()).unwrap();
+        for cell in ["A1", "A2", "A3"] {
+            let (was, now) = (on(&s, cell).unwrap(), back.active().unwrap().comments[&at(cell)].clone());
+            if entries(&was) != entries(&now) {
+                changed.push(format!("CHANGED {i} {cell} {:?} -> {:?}", entries(&was), entries(&now)));
+            }
+        }
+    }
+    assert!(changed.is_empty(), "{}", changed.join("\n"));
 }
