@@ -255,7 +255,7 @@ fn sample() -> Workbook {
             visible: false,
             dates: vec!["2026-10-11T09:30:00.00".into(), String::new(), "2026-10-11T10:15:00.00".into()],
             note_box: None,
-            id: String::new(),
+            id: "{00000001-0000-4000-9000-00000000000A}".into(),
         },
     );
     s.comments.insert(
@@ -269,7 +269,7 @@ fn sample() -> Workbook {
             visible: false,
             dates: vec![],
             note_box: None,
-            id: String::new(),
+            id: "{00000002-0000-4000-9000-00000000000A}".into(),
         },
     );
     s.autofilter = Some(AutoFilter {
@@ -492,7 +492,7 @@ fn sample() -> Workbook {
             visible: false,
             dates: vec![],
             note_box: None,
-            id: String::new(),
+            id: "{00000003-0000-4000-9000-00000000000A}".into(),
         },
     );
     wb.sheets.push(Arc::new(s3));
@@ -539,10 +539,7 @@ fn assert_workbook_metadata_roundtrip(wb: &Workbook, back: &Workbook) {
     assert_eq!(back.sheets[1].visibility, Visibility::Hidden);
     assert_eq!(back.sheets[2].visibility, Visibility::VeryHidden);
     assert_eq!(back.sheets[2].name, "2024");
-    // The thread got an id, which this workbook, made by hand, did not have (card 580).
-    let mut comments = back.sheets[2].comments.clone();
-    comments.values_mut().for_each(|c| assert!(!std::mem::take(&mut c.id).is_empty()));
-    assert_eq!(comments, wb.sheets[2].comments);
+    assert_eq!(back.sheets[2].comments, wb.sheets[2].comments);
 }
 
 fn assert_sheet_cells_and_settings(wb: &Workbook, back: &Workbook, a: &Sheet, b: &Sheet) {
