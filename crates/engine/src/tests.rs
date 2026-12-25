@@ -6371,6 +6371,7 @@ mod equation;
 mod imports;
 mod macros;
 mod merge_split;
+mod note_and_comment;
 mod objects;
 mod python_cells;
 mod python_commands;

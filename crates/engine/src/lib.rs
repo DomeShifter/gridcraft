@@ -83,6 +83,9 @@ pub const NOTE_NOT_COMMENT: &str = "This cell has a note. Only people who can ed
 /// Why a note is not written on a cell holding a comment thread (it would replace the thread).
 pub const COMMENT_NOT_NOTE: &str = "This cell has a comment. Reply to it, or delete it before adding a note.";
 
+/// Why an edit of a comment is refused: its words are no longer those the person changed.
+pub const COMMENT_CHANGED: &str = "Someone changed or deleted this comment meanwhile.";
+
 /// Why a move is refused when it would land a note or a comment on a cell holding another comment
 /// thread (that thread, or the moved one, would be lost).
 pub const THREAD_IN_THE_WAY: &str = "A cell there has a comment. Move or delete that comment first.";
