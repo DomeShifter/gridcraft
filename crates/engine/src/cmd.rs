@@ -465,6 +465,7 @@ pub(crate) fn commit<R>(d: &mut DocState, measure: Option<&TextWidth>, f: impl F
     // Equations whose source changed (or that arrived without a layout, as from a paste) are
     // laid out here, so painting only ever reads the cache.
     wb.refresh_equations();
+    crate::thread_rule::name_threads(&d.wb, &mut wb, &edits);
     grow_sized_grids(&mut wb, &changed, structural);
     if !protection_checked {
         check_protection(&d.wb, &wb, &d.unlocked_ranges)?;

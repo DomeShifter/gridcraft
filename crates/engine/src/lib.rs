@@ -86,6 +86,13 @@ pub const COMMENT_NOT_NOTE: &str = "This cell has a comment. Reply to it, or del
 /// Why an edit of a comment is refused: its words are no longer those the person changed.
 pub const COMMENT_CHANGED: &str = "Someone changed or deleted this comment meanwhile.";
 
+/// Why a comment is not deleted: somebody wrote in it since the person looked.
+pub const COMMENT_NOT_DELETED: &str =
+    "Someone wrote in this comment meanwhile, so it was not deleted. Read it, then delete it again if you still want to.";
+
+/// Who a note is by once it begins a thread and it isn't known who wrote its words.
+pub const NOTE_AUTHOR: &str = "Note";
+
 /// Why a move is refused when it would land a note or a comment on a cell holding another comment
 /// thread (that thread, or the moved one, would be lost).
 pub const THREAD_IN_THE_WAY: &str = "A cell there has a comment. Move or delete that comment first.";
@@ -1000,11 +1007,23 @@ impl Session {
             self.bound_tail(uid);
         }
         if result.is_ok()
-            && let Some((doc, sheet, selection, wb, params)) = sync_before
+            && let Some((doc, sheet, selection, wb, mut params)) = sync_before
             && let Some(after) = self.docs.iter().find(|d| d.uid == doc).map(|d| d.wb.clone())
             && !Arc::ptr_eq(&after, &wb)
             && let Some(log) = self.sync_log.as_mut()
         {
+            // A comment is deleted elsewhere only as it was here (card 580).
+            if id == "review.deleteComment"
+                && let Ok(Json::Object(done)) = &result
+                && let Some(seen) = done.get("seen")
+            {
+                if params.is_null() {
+                    params = serde_json::json!({});
+                }
+                if let Some(p) = params.as_object_mut() {
+                    p.entry("seen").or_insert_with(|| seen.clone());
+                }
+            }
             log.push(SyncStep { doc, sheet, selection, id: id.to_string(), params, undoable: spec.undoable, before: wb, after });
         }
         result

@@ -44,6 +44,7 @@ fn book(dates: &[&str]) -> Workbook {
             visible: false,
             dates: dates.iter().map(|d| d.to_string()).collect(),
             note_box: None,
+            id: String::new(),
         },
     );
     wb
@@ -72,7 +73,9 @@ fn comment_dates_are_written_in_excels_own_form() {
 fn excel_dt_forms() {
     assert_eq!(excel_dt("2026-12-20T09:12:05").as_deref(), Some("2026-12-20T09:12:05.00"));
     assert_eq!(excel_dt("2024-02-29T12:00:00.123456Z").as_deref(), Some("2024-02-29T12:00:00.12"));
-    for bad in ["", "2026-12-20", "2026-12-20 09:12:05", "2026-13-20T09:12:05", "2026-12-20T09:12:05.", "2026-12-20T09:12:05+1", "2026-12-20T09:12:05<x>"] {
+    for bad in
+        ["", "2026-12-20", "2026-12-20 09:12:05", "2026-13-20T09:12:05", "2026-12-20T09:12:05.", "2026-12-20T09:12:05+1", "2026-12-20T09:12:05<x>"]
+    {
         assert_eq!(excel_dt(bad), None, "{bad}");
     }
 }

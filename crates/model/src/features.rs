@@ -414,6 +414,9 @@ pub struct Comment {
     /// here, or a file without the shape) writes the default box next to the cell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note_box: Option<NoteBox>,
+    /// Threaded comments: which thread this is ([`crate::threads`]), as its `id` in the file.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
 }
 
 /// A note box's place and size, from the note's VML shape: Excel's `<x:Anchor>` with its corners

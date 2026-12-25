@@ -227,6 +227,7 @@ fn sample() -> Workbook {
             visible: false,
             dates: vec![],
             note_box: None,
+            id: String::new(),
         },
     );
     s.comments.insert(
@@ -240,6 +241,7 @@ fn sample() -> Workbook {
             visible: true,
             dates: vec![],
             note_box: None,
+            id: String::new(),
         },
     );
     s.comments.insert(
@@ -253,6 +255,7 @@ fn sample() -> Workbook {
             visible: false,
             dates: vec!["2026-10-11T09:30:00.00".into(), String::new(), "2026-10-11T10:15:00.00".into()],
             note_box: None,
+            id: String::new(),
         },
     );
     s.comments.insert(
@@ -266,6 +269,7 @@ fn sample() -> Workbook {
             visible: false,
             dates: vec![],
             note_box: None,
+            id: String::new(),
         },
     );
     s.autofilter = Some(AutoFilter {
@@ -488,6 +492,7 @@ fn sample() -> Workbook {
             visible: false,
             dates: vec![],
             note_box: None,
+            id: String::new(),
         },
     );
     wb.sheets.push(Arc::new(s3));
@@ -534,7 +539,10 @@ fn assert_workbook_metadata_roundtrip(wb: &Workbook, back: &Workbook) {
     assert_eq!(back.sheets[1].visibility, Visibility::Hidden);
     assert_eq!(back.sheets[2].visibility, Visibility::VeryHidden);
     assert_eq!(back.sheets[2].name, "2024");
-    assert_eq!(back.sheets[2].comments, wb.sheets[2].comments);
+    // The thread got an id, which this workbook, made by hand, did not have (card 580).
+    let mut comments = back.sheets[2].comments.clone();
+    comments.values_mut().for_each(|c| assert!(!std::mem::take(&mut c.id).is_empty()));
+    assert_eq!(comments, wb.sheets[2].comments);
 }
 
 fn assert_sheet_cells_and_settings(wb: &Workbook, back: &Workbook, a: &Sheet, b: &Sheet) {
@@ -829,6 +837,7 @@ fn cell_text_carriage_returns_survive_xlsx_roundtrip() {
             visible: false,
             dates: vec![],
             note_box: None,
+            id: String::new(),
         },
     );
 
@@ -1317,6 +1326,7 @@ fn bad_comment_dates_are_left_out() {
         visible: false,
         dates: vec!["\"/><evil".into()],
         note_box: None,
+        id: String::new(),
     };
     s.comments.insert(at("A1"), c);
     let (back, _) = read_xlsx(&write_xlsx(&wb).unwrap()).unwrap();
@@ -2011,8 +2021,20 @@ fn a_picture_exactly_in_one_cell_reads_back_as_an_in_cell_picture() {
     let h = s.row_height(2);
     let png = b"\x89PNG\r\n\x1a\n0000IHDRfake".to_vec();
     let at = |a: &str| CellRef::parse(a).unwrap();
-    s.images.push(Image { id: 1, anchor: Anchor { cell: at("B3"), dx: 0.0, dy: 0.0, width: 40.0, height: h, mode: AnchorMode::MoveOnly }, data: png.clone().into(), mime: "image/png".into(), alt: "in".into() });
-    s.images.push(Image { id: 2, anchor: Anchor { cell: at("D3"), dx: 0.0, dy: 0.0, width: 40.0, height: h * 3.0, mode: AnchorMode::MoveOnly }, data: png.into(), mime: "image/png".into(), alt: "over".into() });
+    s.images.push(Image {
+        id: 1,
+        anchor: Anchor { cell: at("B3"), dx: 0.0, dy: 0.0, width: 40.0, height: h, mode: AnchorMode::MoveOnly },
+        data: png.clone().into(),
+        mime: "image/png".into(),
+        alt: "in".into(),
+    });
+    s.images.push(Image {
+        id: 2,
+        anchor: Anchor { cell: at("D3"), dx: 0.0, dy: 0.0, width: 40.0, height: h * 3.0, mode: AnchorMode::MoveOnly },
+        data: png.into(),
+        mime: "image/png".into(),
+        alt: "over".into(),
+    });
     let (back, _) = read_xlsx(&write_xlsx(&wb).unwrap()).unwrap();
     let sh = &back.sheets[0];
     assert_eq!(sh.cell_pictures.get(&at("B3")).map(|p| p.alt.as_str()), Some("in"));

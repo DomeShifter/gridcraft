@@ -184,9 +184,20 @@ pub(super) fn read_comments(x: &El, sheet: &mut Sheet) {
         {
             text = rest.strip_prefix('\n').unwrap_or(rest).to_string();
         }
-        sheet
-            .comments
-            .insert(cell, Comment { author, text, replies: vec![], threaded: false, resolved: false, visible: false, dates: vec![], note_box: None });
+        sheet.comments.insert(
+            cell,
+            Comment {
+                author,
+                text,
+                replies: vec![],
+                threaded: false,
+                resolved: false,
+                visible: false,
+                dates: vec![],
+                note_box: None,
+                id: String::new(),
+            },
+        );
     }
 }
 
@@ -241,6 +252,12 @@ fn note_box(anchor: &str, style: &str, cell: CellRef) -> Option<NoteBox> {
     Some(NoteBox { from: corner(c1, dx1, r1, dy1), to: corner(c2, dx2, r2, dy2), size_pt: pt("width").zip(pt("height")) })
 }
 
+/// The thread's own id, as this program and Excel write one; empty for any other
+/// (`threads::name_threads` then gives it one).
+fn thread_id(t: &El) -> String {
+    t.attr("id").map(str::to_ascii_uppercase).filter(|id| gridcraft_model::threads::is_thread_id(id)).unwrap_or_default()
+}
+
 pub(super) fn read_threaded(cx: &Ctx<'_>, x: &El, sheet: &mut Sheet) {
     let mut by_id: HashMap<String, CellRef> = HashMap::new();
     let mut replies: Vec<(String, String, String, String)> = vec![];
@@ -258,7 +275,17 @@ pub(super) fn read_threaded(cx: &Ctx<'_>, x: &El, sheet: &mut Sheet) {
                 let dates = if date.is_empty() { vec![] } else { vec![date] };
                 sheet.comments.insert(
                     cell,
-                    Comment { author, text, replies: vec![], threaded: true, resolved: t.flag("done", false), visible: false, dates, note_box: None },
+                    Comment {
+                        author,
+                        text,
+                        replies: vec![],
+                        threaded: true,
+                        resolved: t.flag("done", false),
+                        visible: false,
+                        dates,
+                        note_box: None,
+                        id: thread_id(t),
+                    },
                 );
             }
         }

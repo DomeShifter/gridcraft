@@ -4396,7 +4396,8 @@ fn editing_a_note_or_a_comment_keeps_its_thread() {
     assert_eq!(thread.replies, vec![("Bob".to_string(), "reply".to_string())]);
     assert!(thread.resolved && thread.threaded);
     let note = &sh.comments[&CellRef::parse("A1").unwrap()];
-    assert_eq!((note.author.as_str(), note.text.as_str()), ("Ada", "changed"));
+    // Changed without saying by whom: the words aren't Ada's any more (StarSheets card 580).
+    assert_eq!((note.author.as_str(), note.text.as_str()), ("", "changed"));
     assert!(note.visible && !note.threaded);
     // A note written over a comment is refused: the thread and its replies stay (StarSheets card 113).
     assert!(s.execute("review.newNote", json!({"cell": "B2", "text": "plain"})).is_err());
@@ -5467,6 +5468,7 @@ fn filtered_copy_with_many_runs_moves_notes_and_merges_with_their_rows() {
             visible: false,
             dates: vec![],
             note_box: None,
+            id: String::new(),
         };
         sh.comments.insert(CellRef::new(r - 1, 0), note);
     }

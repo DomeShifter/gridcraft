@@ -20,6 +20,7 @@ mod store_hint_tests;
 #[cfg(test)]
 mod store_reference_tests;
 pub mod style;
+pub mod threads;
 pub mod workbook;
 
 pub use cell::{Cell, CellPicture, Formula};

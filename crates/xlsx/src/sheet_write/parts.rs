@@ -237,18 +237,25 @@ pub(super) fn table_xml(t: &Table, cols: &[String], name: &str, id: u32, out: &m
     s
 }
 
-/// Ids of the threaded comments of sheet `si`: the thread's id, then one per reply. GUID-shaped
-/// and deterministic; they only need to be unique within the file.
+/// Ids of the threaded comments of sheet `si`: the thread's own (one is made for a thread without
+/// one, or with the same as an earlier one), then one per reply. GUID-shaped and deterministic;
+/// those made here only need to be unique within the file.
 pub(super) fn thread_ids(sheet: &Sheet, si: usize) -> BTreeMap<CellRef, Vec<String>> {
     let mut seq: u64 = 0;
+    let mut taken: HashSet<String> = sheet.comments.values().filter(|c| c.threaded).map(|c| c.id.clone()).collect();
+    let mut first: HashSet<&str> = HashSet::new();
     let mut ids = BTreeMap::new();
     for (cell, c) in sheet.comments.iter().filter(|(_, c)| c.threaded) {
-        let v: Vec<String> = (0..=c.replies.len())
-            .map(|_| {
-                seq += 1;
-                format!("{{{:08X}-0000-4000-8001-{:012X}}}", si as u64 & 0xFFFF_FFFF, seq & 0xFFFF_FFFF_FFFF)
-            })
-            .collect();
+        // Threads of files written before threads kept their ids have `8001` ones: replies differ.
+        let mut made = |kind: &str| loop {
+            seq += 1;
+            let id = format!("{{{:08X}-0000-4000-{kind}-{:012X}}}", si as u64 & 0xFFFF_FFFF, seq & 0xFFFF_FFFF_FFFF);
+            if taken.insert(id.clone()) {
+                break id;
+            }
+        };
+        let own = if gridcraft_model::threads::is_thread_id(&c.id) && first.insert(&c.id) { c.id.clone() } else { made("8001") };
+        let v: Vec<String> = std::iter::once(own).chain(c.replies.iter().map(|_| made("8003"))).collect();
         ids.insert(*cell, v);
     }
     ids
@@ -282,6 +289,11 @@ pub(super) fn comments_xml(sheet: &Sheet, ids: &BTreeMap<CellRef, Vec<String>>) 
         let a = author_of(cell, c);
         let aid = authors.iter().position(|x| *x == a).unwrap_or(0);
         let mut text = c.text.clone();
+        // The reader takes a first line "Author:" off a note, as Excel writes one: words of the
+        // note that look like it get one before them.
+        if !c.threaded && !c.author.is_empty() && text.starts_with(&format!("{}:", c.author)) {
+            text = format!("{}:\n{text}", c.author);
+        }
         // Threaded replies are kept as text lines.
         for (who, reply) in &c.replies {
             let _ = write!(text, "\n{who}: {reply}");

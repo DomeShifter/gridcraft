@@ -153,6 +153,7 @@ fn hostile_threaded_comments_persons_and_note_vml() {
         visible: false,
         dates: vec![],
         note_box: None,
+        id: String::new(),
     };
     s.comments.insert(CellRef::new(0, 0), c(true));
     s.comments.insert(CellRef::new(1, 1), c(false));
@@ -559,12 +560,8 @@ fn refused_shared_copies_keep_their_values_inside_array_ranges() {
 fn missing_styles_part_is_silent() {
     // Scripted writers (openpyxl write-only, some exporters) leave out xl/styles.xml; Excel opens
     // that with the default style, so no warning and the values come through.
-    let bytes = minimal(
-        r#"<sheetData><row r="1"><c r="A1"><v>5</v></c><c r="B1" t="inlineStr"><is><t>hi</t></is></c></row></sheetData>"#,
-        &[],
-        "",
-        "",
-    );
+    let bytes =
+        minimal(r#"<sheetData><row r="1"><c r="A1"><v>5</v></c><c r="B1" t="inlineStr"><is><t>hi</t></is></c></row></sheetData>"#, &[], "", "");
     let (wb, report) = read_xlsx(&bytes).unwrap();
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
     let sh = wb.sheet(0).unwrap();

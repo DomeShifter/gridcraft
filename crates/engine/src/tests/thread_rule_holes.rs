@@ -70,7 +70,9 @@ fn copy_to(s: &mut Session, from: &str, to: &str) {
     s.execute("selection.set", json!({"range": from})).unwrap();
     s.execute("edit.copy", json!({})).unwrap();
     s.execute("edit.pasteSpecial", json!({"what": "all", "at": to})).unwrap();
-    assert_eq!(thread(s, to), thread(s, from), "the copy carries the thread");
+    let (copy, was) = (thread(s, to).unwrap(), thread(s, from).unwrap());
+    assert_ne!(copy.id, was.id, "and is another one (card 580)");
+    assert_eq!(Comment { id: was.id.clone(), ..copy }, was, "the copy carries the thread");
 }
 
 /// Another person's change arrives, as StarSheets' `sync::apply_cmd` applies it: no rule, not
@@ -449,6 +451,7 @@ fn the_rules_cost_with_5000_threads() {
             visible: false,
             dates: vec![format!("2026-12-20T{:02}:{:02}:{:02}Z", i / 3600, i / 60 % 60, i % 60)],
             note_box: None,
+            id: String::new(),
         };
         sheet.comments.insert(CellRef::new(i, 3), c);
     }

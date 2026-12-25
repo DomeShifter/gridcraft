@@ -23,7 +23,8 @@ fn comment(s: &Session, a: &str) -> Option<Comment> {
 /// B2 holds Maya's thread with Sam's reply (resolved); D2 a note with "4" in it; F2 another thread.
 fn seeded() -> (Session, Comment) {
     let mut s = s();
-    s.execute("review.newComment", json!({"cell": "B2", "text": "is 148 right?", "author": "Maya Lee (maya)", "date": "2026-12-20T09:12:00Z"})).unwrap();
+    s.execute("review.newComment", json!({"cell": "B2", "text": "is 148 right?", "author": "Maya Lee (maya)", "date": "2026-12-20T09:12:00Z"}))
+        .unwrap();
     s.execute("review.replyComment", json!({"cell": "B2", "text": "yes", "author": "Sam Ode (sam)"})).unwrap();
     s.execute("review.resolveComment", json!({"cell": "B2", "resolved": true})).unwrap();
     s.execute("cell.set", json!({"cell": "D2", "input": "4"})).unwrap();
@@ -47,7 +48,9 @@ fn pasting_a_note_or_thread_keeps_the_thread_already_there() {
             s.execute("selection.set", json!({"range": from})).unwrap();
             s.execute("edit.copy", json!({})).unwrap();
             s.execute("edit.pasteSpecial", json!({"what": what, "at": "H5"})).unwrap();
-            assert_eq!(comment(&s, "H5").as_ref(), Some(&copied), "{what} from {from}: pasted onto an empty cell");
+            let pasted = comment(&s, "H5").unwrap();
+            assert_eq!(pasted.id != copied.id, copied.threaded, "a copied thread is another one (card 580)");
+            assert_eq!(Comment { id: copied.id.clone(), ..pasted }, copied, "{what} from {from}: pasted onto an empty cell");
             // Onto the thread's cell: the thread stays exactly as it was; the copy stays at home.
             s.execute("edit.pasteSpecial", json!({"what": what, "at": "B2"})).unwrap();
             assert_eq!(comment(&s, "B2").as_ref(), Some(&thread), "{what} from {from}: the thread is kept");

@@ -259,7 +259,12 @@ pub fn read_xlsx<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>) -> Result<(W
 
 /// [`read_xlsx`], with or without the fast path for plain formatting-only cells, and with or
 /// without row reuse (see [`Ctx::reuse_rows`]).
-pub fn read_xlsx_mode<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>, bare_cells: bool, reuse_rows: bool) -> Result<(Workbook, ReadReport), IoError> {
+pub fn read_xlsx_mode<'a>(
+    bytes: &'a [u8],
+    opts: crate::ReadOptions<'a>,
+    bare_cells: bool,
+    reuse_rows: bool,
+) -> Result<(Workbook, ReadReport), IoError> {
     let functions = opts.functions;
     let known_function = opts.known_function;
     let pkg = Package::open(bytes)?;
@@ -491,6 +496,7 @@ pub fn read_xlsx_mode<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>, bare_ce
     crate::array_formula::apply_legacy(&mut wb, legacy_formulas, functions);
     wb.styles = cx.styles;
     wb.phonetics = cx.phonetics;
+    gridcraft_model::threads::name_threads(&mut wb, &HashMap::new());
     // A sized grid (StarSheets) never hides what the file holds: notes, objects and the rest were
     // read after the sheet's own part.
     for sh in wb.sheets.iter_mut() {

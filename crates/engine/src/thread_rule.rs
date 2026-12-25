@@ -7,7 +7,7 @@
 //! debugged) and returns the rule's words with the cell named.
 //!
 //! A thread is still there when the workbook after the command has one that began the same way
-//! (author and first date or, with no date, author and words) and still holds every reply. Each
+//! (the same id, author and first date or, with no date, author and words) and still holds every reply. Each
 //! thread there stands for one thread only, looked for first where the cell went (rows deleted
 //! above it, say), so a copy elsewhere never stands in for the original. A reply, Resolve, new
 //! words in a dated thread and a move remove nothing. A thread whose author changed in place is
@@ -69,6 +69,7 @@ impl Asker<'_> {
             visible: false,
             dates: Vec::new(),
             note_box: None,
+            id: String::new(),
         };
         self.ask(&thread)
     }
@@ -92,12 +93,34 @@ fn begun(c: &Comment) -> &str {
     c.dates.first().map_or("", String::as_str)
 }
 
-/// How a thread began (see the module notes).
-fn key(c: &Comment) -> (&str, &str) {
+/// Which thread it is, and how it began (see the module notes).
+fn key(c: &Comment) -> (&str, &str, &str) {
     match begun(c) {
-        "" => (&c.author, &c.text),
-        d => (&c.author, d),
+        "" => (&c.id, &c.author, &c.text),
+        d => (&c.id, &c.author, d),
     }
+}
+
+/// Every thread an edit made or copied gets an id of its own (card 580); one that was there keeps
+/// its own, also where the `edits` moved its cell.
+pub(crate) fn name_threads(before: &Workbook, after: &mut Workbook, edits: &[(String, Edit)]) {
+    let as_before = |sh: &Arc<gridcraft_model::Sheet>| {
+        !sh.comments.values().any(|c| c.threaded)
+            || before.sheets.iter().any(|b| Arc::ptr_eq(b, sh) || (b.uid.get() == sh.uid.get() && b.comments == sh.comments))
+    };
+    if after.sheets.iter().all(as_before) {
+        return;
+    }
+    let twins = twins(before, after);
+    let mut home = HashMap::new();
+    for (sh, twin) in before.sheets.iter().zip(&twins) {
+        for (cell, c) in sh.comments.iter().filter(|(_, c)| c.threaded) {
+            if let Some(place) = twin.zip(follow(*cell, &sh.name, edits)) {
+                home.insert(c.id.clone(), place);
+            }
+        }
+    }
+    gridcraft_model::threads::name_threads(after, &home);
 }
 
 /// Whether `now` holds every reply of `was`, in the same order.
@@ -204,7 +227,7 @@ impl<'a> Pairs<'a> {
 
     /// Pairs the threads left with one that began the same way and is the `same`, wherever it is.
     fn anywhere(&mut self, same: impl Fn(&Comment, &Comment) -> bool) {
-        let mut by_key: HashMap<(&'a str, &'a str), Vec<usize>> = HashMap::new();
+        let mut by_key: HashMap<(&'a str, &'a str, &'a str), Vec<usize>> = HashMap::new();
         for (j, a) in self.after.iter().enumerate().filter(|(j, _)| self.free[*j]) {
             by_key.entry(key(a.c)).or_default().push(j);
         }
@@ -400,6 +423,10 @@ pub(crate) fn execute_checked(s: &mut Session, id: &str, params: Json) -> Result
     let result = s.execute_unchecked(id, params);
     let Some(d) = s.docs.iter_mut().find(|d| d.uid == before.uid) else { return result };
     let edits = std::mem::replace(&mut d.edits, logged).unwrap_or_default();
+    // Whoever was listening hears of them too.
+    if let Some(log) = d.edits.as_mut() {
+        log.extend(edits.iter().cloned());
+    }
     let now = d.wb.clone();
     if Arc::ptr_eq(&now, &before.wb) {
         return result;

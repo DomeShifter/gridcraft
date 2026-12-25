@@ -1,6 +1,8 @@
 //! Insert tab: tables, charts, sparklines, pictures, shapes, hyperlinks, comments and notes,
 //! conditional formatting (Home › Styles) and symbols.
 
+use std::collections::BTreeMap;
+
 use gridcraft_core::{CellRef, MAX_COLS, MAX_ROWS, RangeRef};
 use gridcraft_formula::adjust::{Axis, Edit};
 use gridcraft_model::{
@@ -183,13 +185,35 @@ pub fn specs() -> Vec<CommandSpec> {
             has_doc,
             open_link
         ),
-        cmd!("review.newNote", "New Note", ["Review", "Notes"], Some("Shift+F2"), "{cell?, text, author?, was?: the text it was opened with}", has_doc, |s, p| comment(s, p, false)),
-        cmd!("review.newComment", "New Comment", ["Review", "Comments"], Some("Cmd+Shift+F2"), "{cell?, text, author?, date?, new?: bool, was?: the words an edit began with}", has_doc, |s, p| comment(
-            s, p, true
-        )),
-        cmd!("review.replyComment", "Reply", [], None, "{cell?, text, author?, date?: ISO 8601}", has_doc, reply_comment),
-        cmd!("review.resolveComment", "Resolve Thread", [], None, "{cell?, resolved?: true}", has_doc, resolve_comment),
-        cmd!("review.deleteComment", "Delete Comment", ["Review", "Comments"], None, "{cell?, was?: only a note with this text}", has_doc, delete_comment),
+        cmd!(
+            "review.newNote",
+            "New Note",
+            ["Review", "Notes"],
+            Some("Shift+F2"),
+            "{cell?, text, author?, was?: the text it was opened with}",
+            has_doc,
+            |s, p| comment(s, p, false)
+        ),
+        cmd!(
+            "review.newComment",
+            "New Comment",
+            ["Review", "Comments"],
+            Some("Cmd+Shift+F2"),
+            "{cell?, text, author?, date?, new?: bool, was?: the words an edit began with, of?: the thread's id}",
+            has_doc,
+            |s, p| comment(s, p, true)
+        ),
+        cmd!("review.replyComment", "Reply", [], None, "{cell?, text, author?, date?: ISO 8601, of?: the thread's id}", has_doc, reply_comment),
+        cmd!("review.resolveComment", "Resolve Thread", [], None, "{cell?, resolved?: true, of?: the thread's id}", has_doc, resolve_comment),
+        cmd!(
+            "review.deleteComment",
+            "Delete Comment",
+            ["Review", "Comments"],
+            None,
+            "{cell?, was?: only a note with this text, of?: the thread's id, seen?: the threads as they were}",
+            has_doc,
+            delete_comment
+        ),
         cmd!("review.showNote", "Show/Hide Note", ["Review", "Notes"], None, "{cell?}", has_doc, show_note),
         cmd!(
             "insert.symbol",
@@ -1481,9 +1505,11 @@ fn comment(s: &mut Session, p: &Json, threaded: bool) -> Result<Json> {
     // A note keeps no dates (Excel's notes have none).
     let date = if threaded { comment_date(p)? } else { None };
     let (new, was) = (bool_param(p, "new").unwrap_or(false), str_param(p, "was").map(str::to_string));
+    let of = str_param(p, "of").filter(|of| threaded && !new && !of.is_empty()).map(str::to_string);
     let commenting = s.commenting();
     edit(s, |cx| {
         let comments = &mut cx.sheet_mut(sheet)?.comments;
+        let at = thread_at(comments, at, of.as_deref())?;
         // Someone who may only comment never writes over a note.
         if commenting && comments.get(&at).is_some_and(|c| !c.threaded) {
             return Err(EngineError::Other(crate::NOTE_NOT_COMMENT.into()));
@@ -1501,16 +1527,26 @@ fn comment(s: &mut Session, p: &Json, threaded: bool) -> Result<Json> {
             push_reply(c, &author, &text, date.as_deref());
             return Ok(json!({"cell": at.a1()}));
         }
-        // Writing a note on a cell that has one edits it, as Excel's Edit Note does: the box, the
-        // replies, the dates and who wrote it stay.
+        // Writing on a cell that has a note or a thread edits it, as Excel's Edit Note does: the
+        // box, the replies and the dates stay.
         if let Some(c) = comments.get_mut(&at).filter(|c| c.threaded == threaded) {
-            c.text = match &was {
+            let text = match &was {
                 Some(was) if !threaded => note_text(&c.text, was, &text),
                 _ => text.clone(),
             };
-            if let Some(author) = named.clone() {
-                c.author = author;
+            if threaded {
+                if let Some(author) = named.clone() {
+                    c.author = author;
+                }
+            } else if c.text != text {
+                // A name stands only at words that are all that person's.
+                if c.text.trim().is_empty() {
+                    c.author.clone_from(&author);
+                } else if named.as_ref() != Some(&c.author) {
+                    c.author.clear();
+                }
             }
+            c.text = text;
             return Ok(json!({"cell": at.a1()}));
         }
         comments.insert(
@@ -1524,10 +1560,23 @@ fn comment(s: &mut Session, p: &Json, threaded: bool) -> Result<Json> {
                 visible: false,
                 dates: date.clone().into_iter().collect(),
                 note_box: None,
+                id: String::new(),
             },
         );
         Ok(json!({"cell": at.a1()}))
     })
+}
+
+/// Where the thread a command is about (`of`, its id) is now: rows may have moved it from the cell
+/// the command names. Without `of`, that cell. A thread that is gone is an error, never the one
+/// that lies in its place.
+fn thread_at(comments: &BTreeMap<CellRef, Comment>, at: CellRef, of: Option<&str>) -> Result<CellRef> {
+    let Some(of) = of else { return Ok(at) };
+    let is = |c: &Comment| c.threaded && c.id == of;
+    if comments.get(&at).is_some_and(is) {
+        return Ok(at);
+    }
+    comments.iter().find(|(_, c)| is(c)).map(|(at, _)| *at).ok_or_else(|| EngineError::Other(crate::COMMENT_CHANGED.into()))
 }
 
 /// A note that is `now` in the cell, opened by the person as `was` and saved as `mine`.
@@ -1541,14 +1590,15 @@ fn note_text(now: &str, was: &str, mine: &str) -> String {
     }
 }
 
-/// Makes a note the first entry of a thread, as Convert to Comments does. One written without a
-/// name (the program's own stands there) is nobody's.
-fn as_thread(c: &mut Comment) {
+/// Makes a note the first entry of a thread, as Convert to Comments does. One whose words are
+/// nobody's alone (changed by others, or written without a name: the program's own stands there)
+/// is called a note, never by a person's name.
+pub(super) fn as_thread(c: &mut Comment) {
     if !c.threaded {
         c.threaded = true;
         c.visible = false;
         if c.author.trim().is_empty() || c.author == crate::Prefs::default().user_name {
-            c.author = "Unknown".into();
+            c.author = crate::NOTE_AUTHOR.into();
         }
     }
 }
@@ -1580,9 +1630,12 @@ fn reply_comment(s: &mut Session, p: &Json) -> Result<Json> {
     let text = str_param(p, "text").unwrap_or("").to_string();
     let author = str_param(p, "author").map(str::to_string).unwrap_or_else(|| s.prefs.user_name.clone());
     let date = comment_date(p)?;
+    let of = str_param(p, "of").filter(|of| !of.is_empty()).map(str::to_string);
     let commenting = s.commenting();
     edit(s, |cx| {
-        let c = cx.sheet_mut(sheet)?.comments.get_mut(&at).ok_or_else(|| EngineError::Other("There's no comment in this cell.".into()))?;
+        let comments = &mut cx.sheet_mut(sheet)?.comments;
+        let at = thread_at(comments, at, of.as_deref())?;
+        let c = comments.get_mut(&at).ok_or_else(|| EngineError::Other("There's no comment in this cell.".into()))?;
         if commenting && !c.threaded {
             return Err(EngineError::Other(crate::NOTE_NOT_COMMENT.into()));
         }
@@ -1596,14 +1649,19 @@ fn resolve_comment(s: &mut Session, p: &Json) -> Result<Json> {
     let sheet = target_sheet(s, p)?;
     let at = cell_param_on(s, p, "cell", sheet)?.unwrap_or(s.doc()?.selection.active);
     let v = bool_param(p, "resolved").unwrap_or(true);
+    let of = str_param(p, "of").filter(|of| !of.is_empty()).map(str::to_string);
     edit(s, |cx| {
-        if let Some(c) = cx.sheet_mut(sheet)?.comments.get_mut(&at) {
+        let comments = &mut cx.sheet_mut(sheet)?.comments;
+        let at = thread_at(comments, at, of.as_deref())?;
+        if let Some(c) = comments.get_mut(&at) {
             c.resolved = v;
         }
         Ok(Json::Null)
     })
 }
 
+/// Answers with what stood in the threads it deleted (`seen`), which goes along to wherever the
+/// command runs again: there it deletes only the same, not a reply the person never saw.
 fn delete_comment(s: &mut Session, p: &Json) -> Result<Json> {
     let sheet = target_sheet(s, p)?;
     let ranges = target_ranges(s, p)?;
@@ -1611,10 +1669,26 @@ fn delete_comment(s: &mut Session, p: &Json) -> Result<Json> {
     let commenting = s.commenting();
     // An emptied note: only the note the person emptied goes, not one somebody changed since.
     let was = str_param(p, "was").map(str::to_string);
+    let of = str_param(p, "of").filter(|of| !of.is_empty()).map(str::to_string);
+    let seen = str_param(p, "seen").map(str::to_string);
     edit(s, |cx| {
-        let goes = |v: &Comment| (v.threaded || !commenting) && was.as_ref().is_none_or(|was| !v.threaded && v.text == *was);
-        cx.sheet_mut(sheet)?.comments.retain(|c, v| !(ranges.iter().any(|r| r.contains(*c)) && goes(v)));
-        Ok(Json::Null)
+        let comments = &mut cx.sheet_mut(sheet)?.comments;
+        let one = match &of {
+            Some(of) => Some(thread_at(comments, ranges.first().map_or(CellRef::new(0, 0), |r| r.start), Some(of))?),
+            None => None,
+        };
+        let goes = |at: &CellRef, v: &Comment| {
+            one.map_or_else(|| ranges.iter().any(|r| r.contains(*at)), |one| one == *at)
+                && (v.threaded || !commenting)
+                && was.as_ref().is_none_or(|was| !v.threaded && v.text == *was)
+        };
+        let threads: Vec<&Comment> = comments.iter().filter(|(at, c)| c.threaded && goes(at, c)).map(|(_, c)| c).collect();
+        let now = (!threads.is_empty()).then(|| gridcraft_model::threads::threads_mark(threads));
+        if seen.is_some() && seen != now {
+            return Err(EngineError::Other(crate::COMMENT_NOT_DELETED.into()));
+        }
+        comments.retain(|at, c| !goes(at, c));
+        Ok(now.map_or(Json::Null, |seen| json!({"seen": seen})))
     })
 }
 

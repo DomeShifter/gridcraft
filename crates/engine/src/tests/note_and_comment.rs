@@ -184,7 +184,11 @@ fn note_and_comment_threads_that_look_the_same_have_their_own_ids() {
 fn note_and_comment_an_id_lasts_through_the_file_and_a_copy_gets_its_own() {
     let mut s = two_alike();
     let ids = |wb: &gridcraft_model::Workbook| -> Vec<String> {
-        wb.sheets.iter().flat_map(|sh| sh.comments.values()).map(|c| serde_json::to_value(c).unwrap()["id"].as_str().unwrap_or("").to_string()).collect()
+        wb.sheets
+            .iter()
+            .flat_map(|sh| sh.comments.values())
+            .map(|c| serde_json::to_value(c).unwrap()["id"].as_str().unwrap_or("").to_string())
+            .collect()
     };
     let mine = ids(&s.doc().unwrap().wb);
     assert!(mine.iter().all(|i| !i.is_empty()));
@@ -195,11 +199,16 @@ fn note_and_comment_an_id_lasts_through_the_file_and_a_copy_gets_its_own() {
     // Copied on the sheet, and with the sheet: the first keep theirs.
     run(&mut s, "edit.copy", json!({"range": "B2"}));
     run(&mut s, "edit.paste", json!({"at": "A1"}));
-    run(&mut s, "sheet.move", json!({"copy": true}));
+    run(&mut s, "sheet.move", json!({"copy": true, "to": 1}));
     let all = ids(&s.doc().unwrap().wb);
     assert_eq!(all.len(), 6, "{all:?}");
     assert_eq!(all.iter().collect::<std::collections::BTreeSet<_>>().len(), 6, "{all:?}");
-    let first: Vec<String> = s.doc().unwrap().wb.sheets[0].comments.iter().filter(|(c, _)| c.col == 1).map(|(_, c)| serde_json::to_value(c).unwrap()["id"].as_str().unwrap_or("").into()).collect();
+    let first: Vec<String> = s.doc().unwrap().wb.sheets[0]
+        .comments
+        .iter()
+        .filter(|(c, _)| c.col == 1)
+        .map(|(_, c)| serde_json::to_value(c).unwrap()["id"].as_str().unwrap_or("").into())
+        .collect();
     assert_eq!(first, mine);
     // Cut and pasted, or sorted with its row, it is the same thread.
     run(&mut s, "sheet.activate", json!({"sheet": 0}));
@@ -252,13 +261,26 @@ fn note_and_comment_a_thread_with_an_unseen_reply_is_not_deleted() {
     assert_eq!(on(&s, "B2"), None, "as it was seen");
 }
 
-/// What a person can type or paste into a note or a comment is the same after a save.
+/// What a person can type into a note or a comment is the same after a save. (Characters that XML
+/// can't hold, such as a bell, are left out of a comment.)
 #[test]
 fn note_and_comment_texts_are_the_same_after_a_save() {
     let texts = [
-        " two spaces  in front and behind  ", "\ttab\tand\ttab", "line\nline\n\nline\n", "\n\nempty lines first", "Ben:\nwords", "Ben: words",
-        "Ann:\nwords", "Ben:", "<b>&amp; \"quotes\" 'and'</b> ]]>", "_x0041_ and _x000D_", "=1+1", "'quoted", "\u{1F600} \u{5D0}\u{5D1} e\u{301} \u{200B}x",
-        "a\u{A0}b\u{2028}c", "a\r\nb", "bell\u{7}here",
+        " two spaces  in front and behind  ",
+        "\ttab\tand\ttab",
+        "line\nline\n\nline\n",
+        "\n\nempty lines first",
+        "Ben:\nwords",
+        "Ben: words",
+        "Ann:\nwords",
+        "Ben:",
+        "<b>&amp; \"quotes\" 'and'</b> ]]>",
+        "_x0041_ and _x000D_",
+        "=1+1",
+        "'quoted",
+        "\u{1F600} \u{5D0}\u{5D1} e\u{301} \u{200B}x",
+        "a\u{A0}b\u{2028}c",
+        "a\r\nb",
     ];
     let mut changed = Vec::new();
     for (i, text) in texts.iter().enumerate() {

@@ -66,6 +66,7 @@ fn notes_past_the_size_grow_it_through_a_round_trip() {
             visible: false,
             dates: vec![],
             note_box: None,
+            id: String::new(),
         },
     );
     wb.sheets = vec![std::sync::Arc::new(sh)];

@@ -61,7 +61,8 @@ fn new_comments_and_replies_keep_the_date_they_were_written() {
 fn a_date_the_file_could_not_keep_is_refused() {
     let mut s = s();
     s.execute("review.newComment", json!({"cell": "B2", "text": "first", "date": D1})).unwrap();
-    let bad_dates = [json!("yesterday"), json!("2026-12-20"), json!("2026-12-20 09:12:00"), json!(1_766_222_000), json!(""), json!("2026-12-20T09:12:00<x>")];
+    let bad_dates =
+        [json!("yesterday"), json!("2026-12-20"), json!("2026-12-20 09:12:00"), json!(1_766_222_000), json!(""), json!("2026-12-20T09:12:00<x>")];
     for bad in bad_dates {
         assert!(s.execute("review.newComment", json!({"cell": "C3", "text": "x", "date": bad})).is_err(), "{bad}");
         assert!(s.execute("review.replyComment", json!({"cell": "B2", "text": "x", "date": bad})).is_err(), "{bad}");
@@ -206,10 +207,13 @@ fn a_note_never_replaces_a_comment_thread() {
     s.execute("review.newNote", json!({"cell": "C3", "text": "a note", "author": "Ed"})).unwrap();
     s.execute("review.newNote", json!({"cell": "C3", "text": "changed"})).unwrap();
     let note = comment(&s, "C3").unwrap();
-    assert!(!note.threaded && note.text == "changed" && note.author == "Ed");
+    assert!(!note.threaded && note.text == "changed" && note.author.is_empty(), "nobody says that the new words are Ed's");
     // Saved and opened again, the thread comes back with its reply, dates and resolved mark.
     let (back, _) = gridcraft_xlsx::read_xlsx(&gridcraft_xlsx::write_xlsx(&s.doc().unwrap().wb).unwrap()).unwrap();
     let c = &back.active().unwrap().comments[&at("B2")];
-    assert_eq!((c.author.as_str(), c.text.as_str(), c.replies.clone(), c.resolved), (thread.author.as_str(), thread.text.as_str(), thread.replies, true));
+    assert_eq!(
+        (c.author.as_str(), c.text.as_str(), c.replies.clone(), c.resolved),
+        (thread.author.as_str(), thread.text.as_str(), thread.replies, true)
+    );
     assert_eq!(c.dates.len(), 2);
 }

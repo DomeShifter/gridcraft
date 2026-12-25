@@ -111,7 +111,7 @@ fn step_comment(s: &mut Session, forward: bool) -> Result<Json> {
 }
 
 /// Review › Notes › Convert to Comments: every note in the workbook becomes a threaded comment
-/// with the same author and text.
+/// with the same text, and the same author when the note has one.
 fn convert_notes(s: &mut Session, _: &Json) -> Result<Json> {
     let sheets: Vec<usize> =
         s.doc()?.wb.sheets.iter().enumerate().filter(|(_, sh)| sh.comments.values().any(|c| !c.threaded)).map(|(i, _)| i).collect();
@@ -122,8 +122,7 @@ fn convert_notes(s: &mut Session, _: &Json) -> Result<Json> {
         let mut n = 0usize;
         for i in &sheets {
             for c in cx.sheet_mut(*i)?.comments.values_mut().filter(|c| !c.threaded) {
-                c.threaded = true;
-                c.visible = false;
+                super::insert::as_thread(c);
                 n += 1;
             }
         }
