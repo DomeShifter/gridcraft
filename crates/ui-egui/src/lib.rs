@@ -187,6 +187,9 @@ pub struct UiState {
     /// The list of matching functions and named ranges under a formula being typed (StarSheets
     /// 0143). Off: no list opens, and Tab and Enter act as on plain text; the argument hint stays.
     pub formula_suggest: bool,
+    /// The box with a function's arguments and description under a formula being typed (StarSheets
+    /// 0166). Off: a host draws its own; the list of functions and named ranges stays.
+    pub function_hint: bool,
     /// Tint the active cell's whole row (File ▸ Options ▸ General), on every sheet and workbook, so
     /// the eye keeps its place across a wide table. A preference: nothing goes into the file.
     pub highlight_active_row: bool,
@@ -245,6 +248,7 @@ impl Default for UiState {
             menu_look: None,
             autocomplete: true,
             formula_suggest: true,
+            function_hint: true,
             highlight_active_row: false,
             autosave: false,
             recent: vec![],
