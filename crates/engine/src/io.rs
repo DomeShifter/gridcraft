@@ -8,6 +8,7 @@ use gridcraft_model::{Sheet, Workbook};
 use crate::{EngineError, Result};
 
 mod sylk;
+mod text_widths;
 
 /// The function library's answers to what the XLSX and XLS readers and the XLSX writer need to know about functions
 /// (which names are built in, which parameters take a single value).
@@ -343,12 +344,14 @@ fn read_plain(name: &str, bytes: &[u8], csv_as_text: bool) -> Result<(Workbook, 
             let (mut wb, report) = gridcraft_xlsx::read_csv_with_report(bytes, &opts).map_err(|e| EngineError::Other(e.to_string()))?;
             // Tab is what makes it a .tsv/.txt; saved as .csv it gets the CSV default.
             wb.csv_delimiter = None;
+            text_widths::fit(&mut wb);
             rename_first_sheet(&mut wb, name);
             Ok((wb, report.warnings))
         }
         _ => {
             let opts = gridcraft_xlsx::CsvOptions { delimiter: 0, parse_values: !csv_as_text, ..Default::default() };
             let (mut wb, report) = gridcraft_xlsx::read_csv_with_report(bytes, &opts).map_err(|e| EngineError::Other(e.to_string()))?;
+            text_widths::fit(&mut wb);
             rename_first_sheet(&mut wb, name);
             Ok((wb, report.warnings))
         }
@@ -1170,3 +1173,5 @@ pub fn image_size(data: &[u8]) -> Option<(u32, u32)> {
 mod csv_dates_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod text_widths_tests;
