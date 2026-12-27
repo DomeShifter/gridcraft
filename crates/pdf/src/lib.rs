@@ -7,6 +7,8 @@
 //!   built-in encoding ([`symbol_code`]), for Greek letters and mathematical operators.
 //! - Vector drawing: rectangles, lines (solid or dashed), polygons, circles (Bézier), clipping.
 //! - RGBA images as RGB image XObjects with a soft mask for alpha (run-length encoded).
+//! - A [`Page`] keeps what is drawn as a list of [`Step`]s. The file is written from that list, and
+//!   a preview replays the same list, so the two can't differ.
 //! - Coordinates are points with a **top-left origin** (y grows down); text `y` is the baseline.
 //!
 //! Streams are written uncompressed (images use the trivial RunLengthDecode filter) so the crate
@@ -179,7 +181,7 @@ impl Font {
             _ => None,
         };
         if needs_cid(c) {
-            return CID_WIDTH;
+            return FALLBACK_WIDTH;
         }
         let Some(table) = table else { return 600 };
         let ascii = |c: char| -> Option<u16> {
@@ -251,8 +253,8 @@ const CID_FONT: usize = Font::ALL.len();
 const FONT_SLOTS: usize = CID_FONT + 1;
 /// Base font of the CID font used for characters WinAnsiEncoding lacks.
 const CID_BASE_FONT: &str = "STSong-Light";
-/// Default glyph width of the CID font (full-width), in 1/1000 em.
-const CID_WIDTH: u16 = 1000;
+/// Glyph width of the CID font (full-width), in 1/1000 em.
+pub const FALLBACK_WIDTH: u16 = 1000;
 
 /// True when `c` has no WinAnsiEncoding byte and is drawn with the CID font.
 fn needs_cid(c: char) -> bool {
@@ -340,12 +342,12 @@ fn stroke_width(w: f32) -> f32 {
 /// The entries of a dash array (`[on, off, …]`, at most 8). A pattern the PDF specification
 /// forbids (any non-finite entry, or no entry that survives rounding to a positive number) is
 /// replaced by an empty array, i.e. a solid line.
-fn dash_values(dash: &[f32]) -> String {
+fn dash_values(dash: &[f32]) -> Vec<f32> {
     let d: Vec<f32> = dash.iter().take(8).map(|v| if v.is_finite() { v.max(0.0) } else { f32::NAN }).collect();
     if !finite(&d) || !d.iter().any(|v| (v.min(1.0e7) * 1000.0).round() > 0.0) {
-        return String::new();
+        return Vec::new();
     }
-    d.iter().map(|v| n(*v)).collect::<Vec<_>>().join(" ")
+    d
 }
 
 fn rgb_op(c: Rgb, stroke: bool) -> String {
@@ -353,11 +355,90 @@ fn rgb_op(c: Rgb, stroke: bool) -> String {
     format!("{} {} {} {}", f(c[0]), f(c[1]), f(c[2]), if stroke { "RG" } else { "rg" })
 }
 
-struct ImageData {
-    width: u32,
-    height: u32,
-    rgb: Vec<u8>,
-    alpha: Option<Vec<u8>>,
+/// A picture placed on a page ([`Step::Image`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImageData {
+    pub width: u32,
+    pub height: u32,
+    /// Three bytes a pixel, row by row.
+    pub rgb: Vec<u8>,
+    /// One byte a pixel; `None` when the picture is opaque.
+    pub alpha: Option<Vec<u8>>,
+}
+
+/// One thing drawn on a page, in page coordinates (points from the top-left corner). A page is its
+/// steps in order: the PDF is written from them and a preview replays them.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step {
+    /// Keeps the clip, until the matching [`Step::Restore`].
+    Save,
+    Restore,
+    /// Narrows the clip to its overlap with a rectangle.
+    Clip(Rect),
+    FillRect {
+        rect: Rect,
+        color: Rgb,
+    },
+    StrokeRect {
+        rect: Rect,
+        width: f32,
+        color: Rgb,
+    },
+    /// An open line through `points`; `dash` is `[on, off, …]` in points, empty = solid.
+    Line {
+        points: Vec<[f32; 2]>,
+        width: f32,
+        color: Rgb,
+        dash: Vec<f32>,
+        /// Corners are rounded instead of pointed.
+        round: bool,
+    },
+    /// A closed shape, which may be concave.
+    Polygon {
+        points: Vec<[f32; 2]>,
+        fill: Option<Rgb>,
+        stroke: Option<(Rgb, f32)>,
+    },
+    Circle {
+        center: Point,
+        radius: f32,
+        fill: Option<Rgb>,
+        stroke: Option<(Rgb, f32)>,
+    },
+    /// Text from the baseline point `origin`, turned clockwise by `angle` radians about it.
+    /// [`text_runs`] gives the pieces it is set in.
+    Text {
+        origin: Point,
+        size: f32,
+        font: Font,
+        color: Rgb,
+        text: String,
+        angle: f32,
+    },
+    /// The page's picture number `index` ([`Page::image`]), stretched to `rect`.
+    Image {
+        rect: Rect,
+        index: usize,
+    },
+}
+
+/// Splits text into the runs it is printed in: `(run, true)` is set in the fallback font for
+/// characters `font` can't show, where every character is [`FALLBACK_WIDTH`] wide.
+pub fn text_runs(font: Font, text: &str) -> Vec<(&str, bool)> {
+    // Symbol text is one run in Symbol's own encoding (the CID font has no maths symbols).
+    if font == Font::Symbol {
+        return vec![(text, false)];
+    }
+    let mut runs = Vec::new();
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        let cid = needs_cid(first);
+        let end = rest.char_indices().find(|(_, c)| needs_cid(*c) != cid).map_or(rest.len(), |(i, _)| i);
+        let (run, tail) = rest.split_at(end);
+        runs.push((run, cid));
+        rest = tail;
+    }
+    runs
 }
 
 enum LinkTarget {
@@ -371,10 +452,15 @@ struct LinkAnnotation {
     target: LinkTarget,
 }
 
-/// A page under construction. Obtain one with [`PdfDoc::add_page`].
+/// A page under construction: its size, the [`Step`]s drawn on it, their pictures and its links.
+/// Obtain one with [`PdfDoc::add_page`], or with [`Page::new`] to show it on screen.
 pub struct Page {
     width: f32,
     height: f32,
+    steps: Vec<Step>,
+    /// About how many bytes the steps so far take in the file ([`MAX_PAGE_CONTENT`]).
+    weight: usize,
+    /// The steps already written as PDF text ([`Page::write_steps`]).
     content: String,
     fonts: [bool; FONT_SLOTS],
     images: Vec<ImageData>,
@@ -382,8 +468,8 @@ pub struct Page {
     depth: u32,
 }
 
-/// Most bytes of content per page before further drawing is dropped (keeps hostile inputs from
-/// exhausting memory).
+/// Most bytes of content per page (about) before further drawing is dropped (keeps hostile inputs
+/// from exhausting memory).
 const MAX_PAGE_CONTENT: usize = 64 * 1024 * 1024;
 /// Largest image (pixels) embedded.
 const MAX_IMAGE_PIXELS: u64 = 40_000_000;
@@ -391,23 +477,51 @@ const MAX_PAGE_LINKS: usize = 4096;
 const MAX_LINK_URI_BYTES: usize = 4096;
 
 impl Page {
+    /// An empty page of `width_pt` × `height_pt` points.
+    pub fn new(width_pt: f32, height_pt: f32) -> Page {
+        let width = if width_pt.is_finite() { width_pt.clamp(3.0, 14_400.0) } else { 612.0 };
+        let height = if height_pt.is_finite() { height_pt.clamp(3.0, 14_400.0) } else { 792.0 };
+        Page {
+            width,
+            height,
+            steps: Vec::new(),
+            weight: 0,
+            content: String::new(),
+            fonts: [false; FONT_SLOTS],
+            images: Vec::new(),
+            links: Vec::new(),
+            depth: 0,
+        }
+    }
     pub fn width(&self) -> f32 {
         self.width
     }
     pub fn height(&self) -> f32 {
         self.height
     }
+    /// What has been drawn, in order. (Empty for a page of a [`PdfDoc`] that a later page
+    /// followed: its steps are PDF text by then.)
+    pub fn steps(&self) -> &[Step] {
+        &self.steps
+    }
+    /// The picture a [`Step::Image`] names.
+    pub fn image(&self, index: usize) -> Option<&ImageData> {
+        self.images.get(index)
+    }
     fn y(&self, y: f32) -> f32 {
         self.height - y
     }
-    fn full(&self) -> bool {
-        self.content.len() > MAX_PAGE_CONTENT
-    }
-    fn op(&mut self, s: &str) {
-        if !self.full() {
-            self.content.push_str(s);
-            self.content.push('\n');
+    fn push(&mut self, step: Step) {
+        if self.weight > MAX_PAGE_CONTENT {
+            return;
         }
+        self.weight += match &step {
+            Step::Line { points, .. } | Step::Polygon { points, .. } => 60 + 20 * points.len(),
+            Step::Text { text, .. } => 80 + 4 * text.len(),
+            Step::Circle { .. } => 300,
+            _ => 60,
+        };
+        self.steps.push(step);
     }
 
     fn link_rect(&self, rect: Rect) -> Option<[f32; 4]> {
@@ -450,35 +564,31 @@ impl Page {
     /// Saves the graphics state (pair with [`Page::restore`]).
     pub fn save(&mut self) {
         self.depth = self.depth.saturating_add(1);
-        self.content.push_str("q\n");
+        self.steps.push(Step::Save);
     }
     /// Restores the graphics state saved by [`Page::save`]; extra calls are ignored.
     pub fn restore(&mut self) {
         if self.depth > 0 {
             self.depth -= 1;
-            self.content.push_str("Q\n");
+            self.steps.push(Step::Restore);
         }
     }
     /// Intersects the clip with a rectangle (until the next [`Page::restore`]).
     pub fn clip_rect(&mut self, x: f32, y: f32, w: f32, h: f32) {
-        let s = format!("{} {} {} {} re W n", n(x), n(self.y(y + h)), n(w.max(0.0)), n(h.max(0.0)));
-        self.op(&s);
+        let number = |v: f32| if v.is_finite() { v } else { 0.0 };
+        self.push(Step::Clip(Rect::new(number(x), number(y), number(w).max(0.0), number(h).max(0.0))));
     }
 
     pub fn fill_rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: Rgb) {
-        if !(extent(w) && extent(h) && finite(&[x, y])) {
-            return;
+        if extent(w) && extent(h) && finite(&[x, y]) {
+            self.push(Step::FillRect { rect: Rect::new(x, y, w, h), color });
         }
-        let s = format!("{}\n{} {} {} {} re f", rgb_op(color, false), n(x), n(self.y(y + h)), n(w), n(h));
-        self.op(&s);
     }
 
     pub fn rect_stroke(&mut self, x: f32, y: f32, w: f32, h: f32, width: f32, color: Rgb) {
-        if !finite(&[x, y, w, h]) {
-            return;
+        if finite(&[x, y, w, h]) {
+            self.push(Step::StrokeRect { rect: Rect::new(x, y, w, h), width: stroke_width(width), color });
         }
-        let s = format!("{}\n{} w [] 0 d\n{} {} {} {} re S", rgb_op(color, true), n(stroke_width(width)), n(x), n(self.y(y + h)), n(w), n(h));
-        self.op(&s);
     }
 
     pub fn stroke_line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, color: Rgb) {
@@ -487,39 +597,19 @@ impl Page {
 
     /// A line with a dash pattern (`[on, off, …]` in points; empty = solid).
     pub fn stroke_line_dashed(&mut self, start: Point, end: Point, width: f32, color: Rgb, dash: &[f32]) {
-        if !finite(&[start.x, start.y, end.x, end.y]) {
-            return;
-        }
-        let s = format!(
-            "{}\n{} w [{}] 0 d\n{} {} m {} {} l S",
-            rgb_op(color, true),
-            n(stroke_width(width)),
-            dash_values(dash),
-            n(start.x),
-            n(self.y(start.y)),
-            n(end.x),
-            n(self.y(end.y))
-        );
-        self.op(&s);
+        self.line(vec![[start.x, start.y], [end.x, end.y]], width, color, dash, false);
     }
 
     /// An open polyline.
     pub fn polyline(&mut self, pts: &[[f32; 2]], width: f32, color: Rgb, dash: &[f32]) {
-        if pts.len() < 2 || !pts.iter().all(|p| finite(p)) {
-            return;
+        if pts.len() >= 2 {
+            self.line(pts.to_vec(), width, color, dash, true);
         }
-        let mut s = format!("{}\n{} w [{}] 0 d 1 j\n", rgb_op(color, true), n(stroke_width(width)), dash_values(dash));
-        self.path(&mut s, pts, false);
-        s.push_str(" S");
-        self.op(&s);
     }
 
-    fn path(&self, s: &mut String, pts: &[[f32; 2]], close: bool) {
-        for (i, p) in pts.iter().enumerate() {
-            let _ = write!(s, "{} {} {} ", n(p[0]), n(self.y(p[1])), if i == 0 { "m" } else { "l" });
-        }
-        if close {
-            s.push('h');
+    fn line(&mut self, points: Vec<[f32; 2]>, width: f32, color: Rgb, dash: &[f32], round: bool) {
+        if points.iter().all(|p| finite(p)) {
+            self.push(Step::Line { points, width: stroke_width(width), color, dash: dash_values(dash), round });
         }
     }
 
@@ -528,75 +618,15 @@ impl Page {
         if pts.len() < 2 || (fill.is_none() && stroke.is_none()) || !pts.iter().all(|p| finite(p)) {
             return;
         }
-        let mut s = String::new();
-        if let Some(f) = fill {
-            s.push_str(&rgb_op(f, false));
-            s.push('\n');
-        }
-        if let Some((c, w)) = stroke {
-            let _ = writeln!(s, "{}\n{} w [] 0 d 1 j", rgb_op(c, true), n(stroke_width(w)));
-        }
-        self.path(&mut s, pts, true);
-        s.push_str(match (fill.is_some(), stroke.is_some()) {
-            (true, true) => " B",
-            (true, false) => " f",
-            _ => " S",
-        });
-        self.op(&s);
+        self.push(Step::Polygon { points: pts.to_vec(), fill, stroke: stroke.map(|(c, w)| (c, stroke_width(w))) });
     }
 
-    /// A circle approximated by four cubic Béziers.
+    /// A circle.
     pub fn circle(&mut self, cx: f32, cy: f32, r: f32, fill: Option<Rgb>, stroke: Option<(Rgb, f32)>) {
         if !extent(r) || !finite(&[cx, cy]) || (fill.is_none() && stroke.is_none()) {
             return;
         }
-        const K: f32 = 0.552_284_8;
-        let k = r * K;
-        let y = self.y(cy);
-        let mut s = String::new();
-        if let Some(f) = fill {
-            s.push_str(&rgb_op(f, false));
-            s.push('\n');
-        }
-        if let Some((c, w)) = stroke {
-            let _ = writeln!(s, "{}\n{} w [] 0 d", rgb_op(c, true), n(stroke_width(w)));
-        }
-        let _ = write!(
-            s,
-            "{} {} m {} {} {} {} {} {} c {} {} {} {} {} {} c {} {} {} {} {} {} c {} {} {} {} {} {} c h",
-            n(cx + r),
-            n(y),
-            n(cx + r),
-            n(y + k),
-            n(cx + k),
-            n(y + r),
-            n(cx),
-            n(y + r),
-            n(cx - k),
-            n(y + r),
-            n(cx - r),
-            n(y + k),
-            n(cx - r),
-            n(y),
-            n(cx - r),
-            n(y - k),
-            n(cx - k),
-            n(y - r),
-            n(cx),
-            n(y - r),
-            n(cx + k),
-            n(y - r),
-            n(cx + r),
-            n(y - k),
-            n(cx + r),
-            n(y)
-        );
-        s.push_str(match (fill.is_some(), stroke.is_some()) {
-            (true, true) => " B",
-            (true, false) => " f",
-            _ => " S",
-        });
-        self.op(&s);
+        self.push(Step::Circle { center: Point::new(cx, cy), radius: r, fill, stroke: stroke.map(|(c, w)| (c, stroke_width(w))) });
     }
 
     /// Text with its baseline starting at `(x, y)`.
@@ -610,37 +640,8 @@ impl Page {
         if text.is_empty() || !extent(size) || !finite(&[origin.x, origin.y]) {
             return;
         }
-        let fi = font.index();
-        let size = n(size.min(10_000.0));
-        let (sn, cs) = if angle.is_finite() { angle.sin_cos() } else { (0.0, 1.0) };
-        // Clockwise in y-down = counter-clockwise negated in PDF's y-up space.
-        let mut s = format!("BT\n{}\n{} {} {} {} {} {} Tm\n", rgb_op(color, false), n(cs), n(-sn), n(sn), n(cs), n(origin.x), n(self.y(origin.y)));
-        // Symbol text is one run in Symbol's own encoding (the CID font has no maths symbols).
-        if font == Font::Symbol {
-            if let Some(f) = self.fonts.get_mut(fi) {
-                *f = true;
-            }
-            let _ = writeln!(s, "/F{} {} Tf\n{} Tj", fi + 1, size, pdf_string_in(text, true));
-            s.push_str("ET");
-            self.op(&s);
-            return;
-        }
-        // Runs of WinAnsi text use `font`; runs it cannot encode use the CID font. Each `Tj`
-        // advances the text position, so the runs follow each other on the baseline.
-        let mut rest = text;
-        while let Some(first) = rest.chars().next() {
-            let cid = needs_cid(first);
-            let end = rest.char_indices().find(|(_, c)| needs_cid(*c) != cid).map_or(rest.len(), |(i, _)| i);
-            let (run, tail) = rest.split_at(end);
-            let (slot, string) = if cid { (CID_FONT, pdf_utf16_string(run)) } else { (fi, pdf_string(run)) };
-            if let Some(f) = self.fonts.get_mut(slot) {
-                *f = true;
-            }
-            let _ = writeln!(s, "/F{} {} Tf\n{} Tj", slot + 1, size, string);
-            rest = tail;
-        }
-        s.push_str("ET");
-        self.op(&s);
+        let angle = if angle.is_finite() { angle } else { 0.0 };
+        self.push(Step::Text { origin, size: size.min(10_000.0), font, color, text: text.to_string(), angle });
     }
 
     /// Draws an RGBA image (`pw`×`ph` pixels, row-major, straight alpha) into the box
@@ -660,10 +661,113 @@ impl Page {
             alpha.push(p[3]);
         }
         let alpha = if alpha.iter().all(|a| *a == 255) { None } else { Some(alpha) };
-        let idx = self.images.len();
+        let index = self.images.len();
         self.images.push(ImageData { width: pw, height: ph, rgb, alpha });
-        let s = format!("q {} 0 0 {} {} {} cm /Im{} Do Q", n(w), n(h), n(x), n(self.y(y + h)), idx + 1);
-        self.op(&s);
+        self.push(Step::Image { rect: destination, index });
+    }
+
+    /// Turns the steps so far into PDF text, after what is written already.
+    fn write_steps(&mut self) {
+        for step in std::mem::take(&mut self.steps) {
+            self.write_step(&step);
+        }
+    }
+
+    fn write_path(&mut self, points: &[[f32; 2]]) {
+        for (i, p) in points.iter().enumerate() {
+            let y = self.y(p[1]);
+            let _ = write!(self.content, "{} {} {} ", n(p[0]), n(y), if i == 0 { "m" } else { "l" });
+        }
+    }
+
+    /// The colours and line width of a closed shape.
+    fn write_paint(&mut self, fill: Option<Rgb>, stroke: Option<(Rgb, f32)>, join: &str) {
+        if let Some(f) = fill {
+            let _ = writeln!(self.content, "{}", rgb_op(f, false));
+        }
+        if let Some((c, w)) = stroke {
+            let _ = writeln!(self.content, "{}\n{} w [] 0 d{join}", rgb_op(c, true), n(w));
+        }
+    }
+
+    fn write_step(&mut self, step: &Step) {
+        let height = self.height;
+        // A rectangle as PDF wants it: from its bottom-left corner, y up.
+        let re = |r: &Rect| format!("{} {} {} {} re", n(r.x), n(height - (r.y + r.height)), n(r.width), n(r.height));
+        let painted = |fill: &Option<Rgb>, stroke: &Option<(Rgb, f32)>| match (fill.is_some(), stroke.is_some()) {
+            (true, true) => " B",
+            (true, false) => " f",
+            _ => " S",
+        };
+        match step {
+            Step::Save => self.content.push('q'),
+            Step::Restore => self.content.push('Q'),
+            Step::Clip(rect) => {
+                let _ = write!(self.content, "{} W n", re(rect));
+            }
+            Step::FillRect { rect, color } => {
+                let _ = write!(self.content, "{}\n{} f", rgb_op(*color, false), re(rect));
+            }
+            Step::StrokeRect { rect, width, color } => {
+                let _ = write!(self.content, "{}\n{} w [] 0 d\n{} S", rgb_op(*color, true), n(*width), re(rect));
+            }
+            Step::Line { points, width, color, dash, round } => {
+                let dash: Vec<String> = dash.iter().map(|v| n(*v)).collect();
+                let join = if *round { " 1 j" } else { "" };
+                let _ = writeln!(self.content, "{}\n{} w [{}] 0 d{join}", rgb_op(*color, true), n(*width), dash.join(" "));
+                self.write_path(points);
+                self.content.push('S');
+            }
+            Step::Polygon { points, fill, stroke } => {
+                self.write_paint(*fill, *stroke, " 1 j");
+                self.write_path(points);
+                self.content.push('h');
+                self.content.push_str(painted(fill, stroke));
+            }
+            Step::Circle { center, radius, fill, stroke } => {
+                self.write_paint(*fill, *stroke, "");
+                self.write_circle(center.x, self.y(center.y), *radius);
+                self.content.push_str(painted(fill, stroke));
+            }
+            Step::Text { origin, size, font, color, text, angle } => self.write_text(*origin, *size, *font, *color, text, *angle),
+            Step::Image { rect, index } => {
+                let y = self.y(rect.y + rect.height);
+                let _ = write!(self.content, "q {} 0 0 {} {} {} cm /Im{} Do Q", n(rect.width), n(rect.height), n(rect.x), n(y), index + 1);
+            }
+        }
+        self.content.push('\n');
+    }
+
+    /// A circle about `(cx, y)` (y up) as four cubic Béziers.
+    fn write_circle(&mut self, cx: f32, y: f32, r: f32) {
+        const K: f32 = 0.552_284_8;
+        let k = r * K;
+        let _ = write!(self.content, "{} {} m", n(cx + r), n(y));
+        for (a, b, end) in [
+            ((cx + r, y + k), (cx + k, y + r), (cx, y + r)),
+            ((cx - k, y + r), (cx - r, y + k), (cx - r, y)),
+            ((cx - r, y - k), (cx - k, y - r), (cx, y - r)),
+            ((cx + k, y - r), (cx + r, y - k), (cx + r, y)),
+        ] {
+            let _ = write!(self.content, " {} {} {} {} {} {} c", n(a.0), n(a.1), n(b.0), n(b.1), n(end.0), n(end.1));
+        }
+        self.content.push_str(" h");
+    }
+
+    fn write_text(&mut self, origin: Point, size: f32, font: Font, color: Rgb, text: &str, angle: f32) {
+        let (sn, cs) = angle.sin_cos();
+        let y = self.y(origin.y);
+        // Clockwise in y-down = counter-clockwise negated in PDF's y-up space.
+        let _ = write!(self.content, "BT\n{}\n{} {} {} {} {} {} Tm\n", rgb_op(color, false), n(cs), n(-sn), n(sn), n(cs), n(origin.x), n(y));
+        // Each `Tj` advances the text position, so the runs follow each other on the baseline.
+        for (run, fallback) in text_runs(font, text) {
+            let (slot, string) = if fallback { (CID_FONT, pdf_utf16_string(run)) } else { (font.index(), pdf_string_in(run, font == Font::Symbol)) };
+            if let Some(f) = self.fonts.get_mut(slot) {
+                *f = true;
+            }
+            let _ = write!(self.content, "/F{} {} Tf\n{} Tj\n", slot + 1, n(size), string);
+        }
+        self.content.push_str("ET");
     }
 }
 
@@ -745,9 +849,11 @@ impl PdfDoc {
 
     /// Adds a page of `width_pt` × `height_pt` points and returns it for drawing.
     pub fn add_page(&mut self, width_pt: f32, height_pt: f32) -> &mut Page {
-        let width = if width_pt.is_finite() { width_pt.clamp(3.0, 14_400.0) } else { 612.0 };
-        let height = if height_pt.is_finite() { height_pt.clamp(3.0, 14_400.0) } else { 792.0 };
-        self.pages.push(Page { width, height, content: String::new(), fonts: [false; FONT_SLOTS], images: Vec::new(), links: Vec::new(), depth: 0 });
+        // The page before is complete: its steps become PDF text, which is smaller.
+        if let Some(page) = self.pages.last_mut() {
+            page.write_steps();
+        }
+        self.pages.push(Page::new(width_pt, height_pt));
         let i = self.pages.len() - 1;
         &mut self.pages[i]
     }
@@ -765,6 +871,12 @@ impl PdfDoc {
     pub fn finish(mut self) -> Vec<u8> {
         if self.pages.is_empty() {
             self.add_page(612.0, 792.0);
+        }
+        for page in &mut self.pages {
+            while page.depth > 0 {
+                page.restore();
+            }
+            page.write_steps();
         }
         // Object numbering: 1 catalog, 2 page tree, 3 info, then fonts, then per page.
         let mut used = [false; FONT_SLOTS];
@@ -802,7 +914,7 @@ impl PdfDoc {
                     objects.push((
                         cid_id,
                         format!(
-                            "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /{CID_BASE_FONT} /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 4 >> /FontDescriptor {desc_id} 0 R /DW {CID_WIDTH} >>"
+                            "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /{CID_BASE_FONT} /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 4 >> /FontDescriptor {desc_id} 0 R /DW {FALLBACK_WIDTH} >>"
                         )
                         .into_bytes(),
                     ));
@@ -821,9 +933,6 @@ impl PdfDoc {
             }
         }
         for page in &mut self.pages {
-            while page.depth > 0 {
-                page.restore();
-            }
             let mut xobjects = String::new();
             for (k, img) in page.images.iter().enumerate() {
                 let img_id = next;

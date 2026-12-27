@@ -1,7 +1,7 @@
 use super::header_footer::HF_FIXED_SIDE_MARGIN;
 use super::{
-    Anchor, CellRef, Json, MAX_COLS, MAX_PAGES, MAX_ROWS, Orientation, PX_TO_PT, PageOrder, PrintSettings, RangeRef, Result, Sheet, Visibility,
-    Workbook, bad, bool_param, split_sheet, str_param,
+    Anchor, CellRef, Json, MAX_COLS, MAX_PAGES, MAX_ROWS, Orientation, PX_TO_PT, PageOrder, PrintSettings, RangeRef, Result, SetupChanges, Sheet,
+    Visibility, Workbook, bad, split_sheet, str_param,
 };
 
 /// Cells in a page block above which only stored cells are visited (not every grid position).
@@ -70,8 +70,9 @@ pub struct SheetLayout {
     /// Heading sizes in sheet pixels (0 when headings are off).
     pub heading_w: f32,
     pub heading_h: f32,
-    /// Manual page breaks apply (they don't when the sheet is fitted to pages).
-    pub manual_breaks: bool,
+    /// The sheet's own row / column breaks apply: not in a direction fitted to a number of pages.
+    pub own_row_breaks: bool,
+    pub own_col_breaks: bool,
 }
 
 impl SheetLayout {
@@ -99,12 +100,26 @@ impl SheetLayout {
     }
 }
 
+/// How a sheet starts out when its file doesn't say; the host sets it ([`crate::Session`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PrintDefaults {
+    /// Paper for sheets without one. A file on Letter looks the same as one that says nothing
+    /// (the readers and writers leave Letter out), so it gets this paper too.
+    pub paper: Option<String>,
+    /// Sheets with no print settings at all are fitted to the width of the page.
+    pub fit_width: bool,
+}
+
 /// Options shared by the print commands.
 #[derive(Clone, Debug, Default)]
 pub struct PrintOptions {
     pub all_sheets: bool,
     pub range: Option<RangeRef>,
-    pub fit_to_page: Option<bool>,
+    /// The pages to print, as spans of 1-based numbers; `None` prints them all.
+    pub pages: Option<Vec<(usize, usize)>>,
+    pub defaults: PrintDefaults,
+    /// Settings that differ from the sheets' own for this print.
+    pub changes: SetupChanges,
 }
 
 impl PrintOptions {
@@ -118,14 +133,52 @@ impl PrintOptions {
             Some(r) => Some(RangeRef::parse(split_sheet(r).1).ok_or_else(|| bad(cmd, format!("not a range: `{r}`")))?),
             None => None,
         };
-        Ok(PrintOptions { all_sheets, range, fit_to_page: bool_param(p, "fitToPage") })
+        let pages = match p.get("pages") {
+            None | Some(Json::Null) => None,
+            Some(Json::String(t)) if t.trim().is_empty() => None,
+            Some(v) => {
+                let spans = v.as_str().and_then(page_spans);
+                Some(spans.ok_or_else(|| bad(cmd, format!("`pages` must be page numbers like \"1-3, 5\", not {v}")))?)
+            }
+        };
+        Ok(PrintOptions { all_sheets, range, pages, defaults: PrintDefaults::default(), changes: SetupChanges::from_params(p, cmd)? })
     }
+
+    /// The settings `sh` prints with: its own, the defaults where it has none, then the choices
+    /// made for this print.
+    pub(super) fn settings(&self, sh: &Sheet) -> PrintSettings {
+        let mut st = sh.print.clone();
+        if self.defaults.fit_width && st == PrintSettings::default() {
+            st.fit_to = Some((1, 0));
+        }
+        if let Some(paper) = self.defaults.paper.as_ref().filter(|_| known_paper(&st.paper) == known_paper("Letter")) {
+            st.paper.clone_from(paper);
+        }
+        self.changes.apply(&mut st);
+        st
+    }
+}
+
+/// Page numbers like `1-3, 5` as spans; `None` when the text is something else.
+fn page_spans(text: &str) -> Option<Vec<(usize, usize)>> {
+    let number = |t: &str| t.trim().parse::<usize>().ok().filter(|n| *n > 0);
+    text.split(',')
+        .map(|part| {
+            let (a, b) = part.split_once(['-', '–']).unwrap_or((part, part));
+            let (a, b) = (number(a)?, number(b)?);
+            (a <= b).then_some((a, b))
+        })
+        .collect()
 }
 
 /// The range a sheet prints: its print area, else the used range grown to cover drawing
 /// objects. `None` when there is nothing to print.
 pub fn print_range(sh: &Sheet) -> Option<RangeRef> {
-    if let Some(a) = sh.print.print_area {
+    printed_range(sh, sh.print.print_area)
+}
+
+fn printed_range(sh: &Sheet, print_area: Option<RangeRef>) -> Option<RangeRef> {
+    if let Some(a) = print_area {
         return Some(trim_full(sh, a));
     }
     let mut r = sh.used_range();
@@ -204,7 +257,7 @@ fn title_span(t: Option<(u32, u32)>, max: u32) -> Option<(u32, u32)> {
 /// Paginates one sheet.
 pub fn layout_sheet(wb: &Workbook, si: usize, opts: &PrintOptions, range_override: Option<RangeRef>) -> Option<SheetLayout> {
     let sh = wb.sheet(si)?;
-    let st = sh.print.clone();
+    let st = opts.settings(sh);
     let (mut pw, mut ph) = paper_size(&st.paper);
     if st.orientation == Orientation::Landscape {
         std::mem::swap(&mut pw, &mut ph);
@@ -222,17 +275,13 @@ pub fn layout_sheet(wb: &Workbook, si: usize, opts: &PrintOptions, range_overrid
     }
     let area = match range_override {
         Some(r) => trim_full(sh, r),
-        None => print_range(sh).unwrap_or(RangeRef::cell(CellRef::new(0, 0))),
+        None => printed_range(sh, st.print_area).unwrap_or(RangeRef::cell(CellRef::new(0, 0))),
     };
     let title_rows = title_span(st.title_rows, MAX_ROWS);
     let title_cols = title_span(st.title_cols, MAX_COLS);
     let digits = format!("{}", area.end.row + 1).len() as f32;
     let (heading_w, heading_h) = if st.headings { (10.0 + 7.0 * digits, sh.default_row_height.clamp(10.0, 60.0)) } else { (0.0, 0.0) };
-    let fit = match opts.fit_to_page {
-        Some(true) => Some((1u16, 1u16)),
-        Some(false) => None,
-        None => st.fit_to.filter(|(w, h)| *w > 0 || *h > 0),
-    };
+    let fit = st.fit_to.filter(|(w, h)| *w > 0 || *h > 0);
     let mut lay = SheetLayout {
         sheet: si,
         settings: st.clone(),
@@ -248,10 +297,10 @@ pub fn layout_sheet(wb: &Workbook, si: usize, opts: &PrintOptions, range_overrid
         title_cols,
         heading_w,
         heading_h,
-        manual_breaks: fit.is_none(),
+        own_row_breaks: fit.is_none_or(|(_, tall)| tall == 0),
+        own_col_breaks: fit.is_none_or(|(wide, _)| wide == 0),
     };
-    let paginate = |lay: &mut SheetLayout, manual: bool| {
-        lay.manual_breaks = manual;
+    let paginate = |lay: &mut SheetLayout| {
         (lay.row_bands, lay.col_bands) = split_bands(sh, lay, MAX_PAGES);
         lay.pages = page_sequence(lay.row_bands.len(), lay.col_bands.len(), lay.settings.page_order, MAX_PAGES);
     };
@@ -268,7 +317,7 @@ pub fn layout_sheet(wb: &Workbook, si: usize, opts: &PrintOptions, range_overrid
             let sh_ = if fh > 0 { ah * fh as f32 / (total_h * PX_TO_PT).max(1.0) } else { f32::INFINITY };
             lay.scale = sw.min(sh_).min(1.0).clamp(0.1, 1.0);
             for _ in 0..40 {
-                paginate(&mut lay, false);
+                paginate(&mut lay);
                 let ok_w = fw == 0 || lay.col_bands.len() <= fw as usize;
                 let ok_h = fh == 0 || lay.row_bands.len() <= fh as usize;
                 if (ok_w && ok_h) || lay.scale <= 0.1 {
@@ -277,7 +326,7 @@ pub fn layout_sheet(wb: &Workbook, si: usize, opts: &PrintOptions, range_overrid
                 lay.scale = (lay.scale * 0.97).max(0.1);
             }
         }
-        None => paginate(&mut lay, true),
+        None => paginate(&mut lay),
     }
     Some(lay)
 }
@@ -305,15 +354,15 @@ pub(crate) fn page_sequence(rows: usize, cols: usize, order: PageOrder, cap: usi
 pub(crate) type Bands = Vec<(u32, u32)>;
 
 /// Splits a layout's area into row and column bands that fit its pages (at most `cap` of each),
-/// honouring manual breaks (when `lay.manual_breaks`), print headings and repeated titles. The
+/// honouring manual breaks (where the layout keeps them), print headings and repeated titles. The
 /// one pagination rule shared by printing, PDF export, Page Break Preview and Page Layout view.
 pub(crate) fn split_bands(sh: &Sheet, lay: &SheetLayout, cap: usize) -> (Bands, Bands) {
     let k = lay.k();
     let (aw, ah) = lay.avail();
     let (aw, ah) = (aw / k, ah / k);
     let st = &lay.settings;
-    let mut rb: Vec<u32> = if lay.manual_breaks { st.row_breaks.clone() } else { vec![] };
-    let mut cb: Vec<u32> = if lay.manual_breaks { st.col_breaks.clone() } else { vec![] };
+    let mut rb: Vec<u32> = if lay.own_row_breaks { st.row_breaks.clone() } else { vec![] };
+    let mut cb: Vec<u32> = if lay.own_col_breaks { st.col_breaks.clone() } else { vec![] };
     rb.sort_unstable();
     cb.sort_unstable();
     let (title_rows, title_cols) = (lay.title_rows, lay.title_cols);
@@ -349,7 +398,7 @@ pub fn layouts(wb: &Workbook, opts: &PrintOptions) -> Vec<SheetLayout> {
             break;
         }
         let ovr = if si == wb.active_sheet() { opts.range } else { None };
-        if opts.all_sheets && ovr.is_none() && wb.sheet(si).is_some_and(|s| print_range(s).is_none()) {
+        if opts.all_sheets && ovr.is_none() && wb.sheet(si).is_some_and(|s| printed_range(s, opts.settings(s).print_area).is_none()) {
             continue;
         }
         if let Some(mut l) = layout_sheet(wb, si, opts, ovr) {

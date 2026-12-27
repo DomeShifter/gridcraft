@@ -419,7 +419,7 @@ fn flatten(cmds: &[PathCmd], at: Pos2, s: f32) -> Vec<Vec<Pos2>> {
 }
 
 /// A filled simple polygon (convex or not), triangulated by ear clipping.
-fn fill_polygon(pts: &[Pos2], color: Color32) -> Mesh {
+pub(crate) fn fill_polygon(pts: &[Pos2], color: Color32) -> Mesh {
     let mut mesh = Mesh::default();
     let mut pts: Vec<Pos2> = pts.to_vec();
     pts.dedup_by(|a, b| (*a - *b).length_sq() < 1e-6);

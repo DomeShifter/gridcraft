@@ -560,6 +560,9 @@ pub struct Session {
     pub last_find: Option<Json>,
     /// View › Show › Ruler is off (rulers in Page Layout view; an application option).
     pub hide_ruler: bool,
+    /// How a sheet prints when its file doesn't say (paper, fit). The host sets it; every print,
+    /// preview and PDF starts from it, and nothing is written into the file.
+    pub print_defaults: cmd::print::PrintDefaults,
     /// Journal position where Automate › Record Actions started.
     pub recording: Option<usize>,
     /// The recording buffer while a recorder runs ([`Session::start_recording`]): top-level

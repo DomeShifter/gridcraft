@@ -189,7 +189,8 @@ fn hostile_inputs_never_panic() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn page_content(d: &PdfDoc) -> &str {
+fn page_content(d: &mut PdfDoc) -> &str {
+    d.pages[0].write_steps();
     &d.pages[0].content
 }
 
@@ -209,7 +210,7 @@ fn all_zero_dash_is_drawn_solid() {
     p.stroke_line_dashed(Point::new(0.0, 0.0), Point::new(50.0, 0.0), 1.0, [0, 0, 0], &[0.0, 0.0]);
     p.polyline(&[[0.0, 0.0], [5.0, 5.0]], 1.0, [0, 0, 0], &[0.0, 0.0001, f32::NAN]);
     p.stroke_line_dashed(Point::new(0.0, 0.0), Point::new(50.0, 0.0), 1.0, [0, 0, 0], &[3.0, 2.0]);
-    let c = page_content(&d);
+    let c = page_content(&mut d);
     assert_eq!(c.matches("[] 0 d").count(), 2);
     assert!(!c.contains("[0 0]"));
     assert!(c.contains("[3 2] 0 d"));
@@ -223,7 +224,7 @@ fn negative_and_nan_stroke_widths_become_zero() {
     p.stroke_line(0.0, 0.0, 5.0, 5.0, f32::NAN, [0, 0, 0]);
     p.polygon(&[[0.0, 0.0], [5.0, 0.0], [5.0, 5.0]], None, Some(([0, 0, 0], -1.0)));
     p.circle(20.0, 20.0, 5.0, None, Some(([0, 0, 0], f32::NEG_INFINITY)));
-    let c = page_content(&d);
+    let c = page_content(&mut d);
     assert_eq!(c.matches("\n0 w ").count(), 4);
     assert!(!c.contains("-1 w") && !c.contains("-3 w"));
 }
@@ -238,7 +239,7 @@ fn non_finite_image_size_stores_nothing() {
     }
     p.image_rgba(Rect::new(f32::NAN, 0.0, 10.0, 10.0), &px, [2, 2]);
     assert!(p.images.is_empty());
-    assert!(p.content.is_empty());
+    assert!(p.steps().is_empty());
 }
 
 #[test]
@@ -263,7 +264,7 @@ fn every_draw_method_survives_hostile_numbers() -> Result<(), Box<dyn Error>> {
         }
     }
     p.stroke_line_dashed(Point::new(0.0, 0.0), Point::new(1.0, 1.0), 1.0, [0, 0, 0], &[0.0; 100]);
-    let c = page_content(&d);
+    let c = page_content(&mut d);
     assert!(!c.contains("NaN") && !c.contains("inf"));
     let pdf = d.finish();
     check_xref(&pdf)?;
@@ -349,4 +350,57 @@ fn symbol_font_draws_maths_in_its_own_encoding() {
     assert!(Font::Symbol.can_encode('\u{2211}') && !Font::Symbol.can_encode('x'));
     assert!(Font::TimesRoman.can_encode('x') && !Font::TimesRoman.can_encode('\u{2211}'));
     assert_eq!(text_width(Font::Symbol, 10.0, "\u{2211}"), 7.13);
+}
+
+#[test]
+fn a_page_keeps_what_is_drawn_and_the_file_says_the_same() -> Result<(), Box<dyn Error>> {
+    let draw = |p: &mut Page| {
+        p.save();
+        p.clip_rect(1.0, 2.0, 30.0, 40.0);
+        p.fill_rect(5.0, 6.0, 7.0, 8.0, [255, 0, 0]);
+        p.stroke_line_dashed(Point::new(0.0, 5.0), Point::new(9.0, 5.0), 1.0, [0, 0, 0], &[3.0, 2.0]);
+        p.text(10.0, 20.0, 12.0, Font::Helvetica, [0, 0, 0], "Dvo\u{159}ák");
+        p.image_rgba(Rect::new(1.0, 1.0, 4.0, 4.0), &[9, 8, 7, 255], [1, 1]);
+        p.restore();
+    };
+    let mut page = Page::new(100.0, 200.0);
+    draw(&mut page);
+    let black = [0, 0, 0];
+    assert_eq!(
+        page.steps(),
+        [
+            Step::Save,
+            Step::Clip(Rect::new(1.0, 2.0, 30.0, 40.0)),
+            Step::FillRect { rect: Rect::new(5.0, 6.0, 7.0, 8.0), color: [255, 0, 0] },
+            Step::Line { points: vec![[0.0, 5.0], [9.0, 5.0]], width: 1.0, color: black, dash: vec![3.0, 2.0], round: false },
+            Step::Text { origin: Point::new(10.0, 20.0), size: 12.0, font: Font::Helvetica, color: black, text: "Dvo\u{159}ák".into(), angle: 0.0 },
+            Step::Image { rect: Rect::new(1.0, 1.0, 4.0, 4.0), index: 0 },
+            Step::Restore,
+        ]
+    );
+    assert_eq!(page.image(0).map(|i| (i.width, i.rgb.clone(), i.alpha.is_none())), Some((1, vec![9, 8, 7], true)));
+    assert_eq!(text_runs(Font::Helvetica, "Dvo\u{159}ák"), [("Dvo", false), ("\u{159}", true), ("ák", false)]);
+    // The same drawing as a file, also when another page follows it.
+    let mut d = PdfDoc::new();
+    draw(d.add_page(100.0, 200.0));
+    d.add_page(100.0, 200.0);
+    let want = "q\n1 158 30 40 re W n\n1 0 0 rg\n5 186 7 8 re f\n0 0 0 RG\n1 w [3 2] 0 d\n0 195 m 9 195 l S\nBT\n0 0 0 rg\n1 0 0 1 10 180 Tm\n/F1 12 Tf\n(Dvo) Tj\n/F14 12 Tf\n<0159> Tj\n/F1 12 Tf\n(\\341k) Tj\nET\nq 4 0 0 4 1 195 cm /Im1 Do Q\nQ\n";
+    assert_eq!(d.pages[0].content, want);
+    let pdf = d.finish();
+    check_xref(&pdf)?;
+    assert!(find(&pdf, want.as_bytes()).is_some());
+    Ok(())
+}
+
+#[test]
+fn links_added_after_the_next_page_still_reach_the_file() {
+    let mut d = PdfDoc::new();
+    d.add_page(100.0, 100.0).fill_rect(1.0, 1.0, 2.0, 2.0, [0, 0, 0]);
+    d.add_page(100.0, 100.0);
+    let first = d.page_mut(0).unwrap();
+    first.link_page(Rect::new(0.0, 0.0, 10.0, 10.0), 1, Point::new(0.0, 0.0));
+    first.fill_rect(3.0, 3.0, 2.0, 2.0, [0, 0, 0]);
+    let pdf = d.finish();
+    assert!(find(&pdf, b"/Dest [").is_some());
+    assert!(find(&pdf, b"1 97 2 2 re f\n0 0 0 rg\n3 95 2 2 re f\n").is_some());
 }

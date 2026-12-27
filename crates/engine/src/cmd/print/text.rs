@@ -3,6 +3,15 @@ use super::{CellRef, Color, Font, HAlign, MAX_COLS, Page, Point, RangeRef, Sheet
 
 const PAD_PX: f32 = 2.0;
 
+/// How wide a number may be, against its cell, and still be printed (a little smaller, so that it
+/// fits) instead of as ####. The page's letters are Helvetica, Times or Courier, whatever the
+/// sheet's font: a column that shows a number on screen must not lose it on paper because those
+/// are a bit wider. Calibri is 9 to 10 % narrower than Helvetica.
+fn number_room(font_name: &str) -> f32 {
+    let narrow = ["calibri", "carlito"].iter().any(|n| font_name.trim().eq_ignore_ascii_case(n));
+    if narrow { 1.0 / 0.9 } else { 1.0 / 0.97 }
+}
+
 /// Most lines [`wrap_lines`] returns (it may return one more, the rest of a paragraph).
 const MAX_WRAP_LINES: usize = 2000;
 
@@ -164,6 +173,7 @@ pub(super) fn draw_text(pg: &mut Page, b: &Block, placement: TextPlacement<'_>) 
         color = rgb_of(st.font.color, wb).unwrap_or(color);
     }
     let is_num = matches!(v, Value::Number(_));
+    let number_avail = avail * number_room(&st.font.name);
     let wrap = st.align.wrap;
     let mut text = if sh.show_formulas {
         crate::display::cell_text(wb, sh, c)
@@ -171,7 +181,7 @@ pub(super) fn draw_text(pg: &mut Page, b: &Block, placement: TextPlacement<'_>) 
         && let Value::Number(n) = v
     {
         let digit = gridcraft_pdf::text_width(font, size, "0").max(0.1);
-        let max_chars = (avail / digit).floor().max(1.0) as usize;
+        let max_chars = (number_avail / digit).floor().max(1.0) as usize;
         gridcraft_numfmt::format_general_fit(n, max_chars.min(11)).unwrap_or_else(|| "#".repeat(max_chars.min(255)))
     } else {
         // The look's code, which a conditional format can override (#1163).
@@ -189,8 +199,12 @@ pub(super) fn draw_text(pg: &mut Page, b: &Block, placement: TextPlacement<'_>) 
         tw = gridcraft_pdf::text_width(font, size, &text);
     }
     if is_num && !wrap && tw > avail + 0.01 && !sh.show_formulas {
-        let hash = gridcraft_pdf::text_width(font, size, "#").max(0.1);
-        text = "#".repeat(((avail / hash).floor().max(1.0) as usize).min(255));
+        if tw <= number_avail {
+            size = (size * avail / tw).max(1.0);
+        } else {
+            let hash = gridcraft_pdf::text_width(font, size, "#").max(0.1);
+            text = "#".repeat(((avail / hash).floor().max(1.0) as usize).min(255));
+        }
         tw = gridcraft_pdf::text_width(font, size, &text);
     }
     let h_align = text_align(st.align.h, &v);
