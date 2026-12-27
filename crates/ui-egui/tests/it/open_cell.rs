@@ -71,7 +71,9 @@ fn no_command_that_keeps_the_cell_open_moves_cells() {
             let before = all(&app);
             ran += usize::from(app.run(id, p).is_ok());
             assert_eq!(all(&app), before, "{id} is on the list and moved or changed cells");
-            assert_eq!(app.editor.as_ref().map(|e| e.text.as_str()), Some("half"), "{id} is on the list and closed the cell");
+            let left = app.editor.as_ref().map_or("", |e| e.text.as_str());
+            let names = matches!(*id, "formulas.useInFormula" | "formulas.pasteName") && left.starts_with("half");
+            assert!(left == "half" || names, "{id} is on the list and closed or changed the cell: {left:?}");
         }
     }
     assert!(ran > KEEPS_OPEN_CELL.len(), "only {ran} runs went through: this looks at nothing");
@@ -97,10 +99,10 @@ fn a_command_that_is_not_listed_enters_the_text_first() {
 
 #[test]
 fn half_a_formula_stays_and_nothing_runs() {
-    let mut h = typing("=SUM(A1");
+    let mut h = typing("=A1*");
     let (before, steps) = (all(h.state()), undo_steps(&h));
     assert!(h.state_mut().run("home.insertSheet", json!({})).is_err());
-    assert_eq!(open(&h).as_deref(), Some("=SUM(A1"));
+    assert_eq!(open(&h).as_deref(), Some("=A1*"));
     assert_eq!(all(h.state()), before);
     assert_eq!(undo_steps(&h), steps);
     assert_eq!(h.state().session.active().unwrap().wb.sheets.len(), 1);

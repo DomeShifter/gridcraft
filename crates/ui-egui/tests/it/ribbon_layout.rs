@@ -143,6 +143,9 @@ fn formulas_autosum_runs_sum_and_its_arrow_opens_the_menu() {
     h.run_steps(2);
     assert!(h.state().session.journal.iter().any(|(id, _)| id == "formulas.autoSum"), "the button runs AutoSum");
     assert!(h.query_by_label("Average").is_none());
+    // With the SUM still open, Average would go into it at the caret (StarSheets card 674).
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
     h.get_by_label("AutoSum options").click();
     h.run_steps(2);
     h.get_by_label("Average").click();

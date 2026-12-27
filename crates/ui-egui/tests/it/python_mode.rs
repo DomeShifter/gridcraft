@@ -442,9 +442,10 @@ fn python_mode_leaves_no_draft_on_a_locked_cell() {
     shortcut(&mut h);
     assert_eq!(mode(&h), Some(true));
     type_text(&mut h, " + 1");
-    h.state_mut().run("review.unprotectSheet", json!({})).unwrap();
-    h.state_mut().run("home.formatCells", json!({"range": "B1", "style": {"protection": {"locked": true}}})).unwrap();
-    h.state_mut().run("review.protectSheet", json!({})).unwrap();
+    // By somebody else: a command of one's own would enter the draft first (StarSheets card 674).
+    h.state_mut().session.execute("review.unprotectSheet", json!({})).unwrap();
+    h.state_mut().session.execute("home.formatCells", json!({"range": "B1", "style": {"protection": {"locked": true}}})).unwrap();
+    h.state_mut().session.execute("review.protectSheet", json!({})).unwrap();
     ctrl_enter(&mut h);
     assert_eq!(mode(&h), None, "the draft is dropped, not left open");
     assert!(h.state().message.as_ref().is_some_and(|(_, m)| m.contains("protected sheet")));
