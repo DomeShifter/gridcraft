@@ -250,6 +250,32 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
     }
 }
 
+/// Keys that reach an open cell in one frame with the Enter, Tab or arrow that leaves it, and after
+/// that key: they are for the next cell, so they wait a pass. The box took them all first ("ab",
+/// then Enter and "c" in one frame entered "abc").
+pub(crate) fn keys_after_leaving(app: &mut SheetApp, ctx: &egui::Context) {
+    use egui::Key::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Enter, Tab};
+    let Some(ed) = app.editor.as_ref().filter(|ed| !ed.python) else { return };
+    if app.dialog.is_some() || app.message.is_some() {
+        return;
+    }
+    let leaves = |e: &egui::Event| {
+        matches!(e, egui::Event::Key { key, pressed: true, .. } if matches!(key, Enter | Tab)
+            || ed.enter_mode && matches!(key, ArrowUp | ArrowDown | ArrowLeft | ArrowRight))
+    };
+    let rest: Vec<egui::Event> = ctx.input_mut(|i| {
+        let Some(at) = i.events.iter().position(leaves) else { return Vec::new() };
+        let after = i.events.split_off(at + 1);
+        let (keys, others): (Vec<_>, Vec<_>) = after.into_iter().partition(is_typing);
+        i.events.extend(others);
+        keys
+    });
+    if !rest.is_empty() {
+        app.typed_ahead = (ctx.cumulative_pass_nr(), rest);
+        ctx.request_repaint();
+    }
+}
+
 /// Whether what the last key opened owns the keyboard: later keys of the frame are not for the cells.
 fn keys_go_elsewhere(app: &SheetApp) -> bool {
     app.dialog.is_some() || app.message.is_some() || app.text_box_editor.is_some() || app.grid.list_picker.is_some() || app.macros.question.is_some()

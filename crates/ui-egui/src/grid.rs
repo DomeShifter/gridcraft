@@ -30,6 +30,7 @@ mod editor;
 mod geo;
 mod interact;
 mod keyboard;
+pub(crate) use keyboard::keys_after_leaving;
 mod menus;
 /// Insert rows below (or columns to the right of) the selection: also for a host's own menus.
 pub use menus::insert_after;

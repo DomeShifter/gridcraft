@@ -169,7 +169,8 @@ fn a_shortcuts_own_character_starts_no_edit() {
 /// A cell being typed in: a key that enters it and the next letter in one frame.
 #[test]
 fn entering_and_the_next_letter_in_one_frame() {
-    for (key, want) in [(Key::Enter, "B2=ab B3=cd"), (Key::Tab, "B2=ab C2=cd"), (Key::ArrowDown, "B2=ab B3=cd")] {
+    let ways = [(Key::Enter, "B2=ab B3=cd"), (Key::Tab, "B2=ab C2=cd"), (Key::ArrowDown, "B2=ab B3=cd"), (Key::ArrowRight, "B2=ab C2=cd")];
+    for (key, want) in ways {
         let mut h = harness();
         for t in ["a", "b"] {
             h.input_mut().events.push(Event::Text(t.into()));

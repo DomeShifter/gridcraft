@@ -215,6 +215,7 @@ impl SheetApp {
                 i.events = events;
             });
         }
+        grid::keys_after_leaving(self, &ctx);
         // A script may have switched windows since the last frame.
         self.follow_active_window();
         // This window's key tip request that waited for this frame (its tab or ribbon was just
