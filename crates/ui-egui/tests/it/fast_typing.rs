@@ -96,3 +96,93 @@ fn a_typed_formula_evaluates_through_the_engine() {
     burst(&mut h, "=6*7", Key::Enter);
     assert_eq!(value(&h, "B2"), Value::Number(42.0));
 }
+
+/// Every cell of the first rows that holds something.
+fn filled(h: &Harness) -> String {
+    let all = (1..=12).flat_map(|r| ["A", "B", "C", "D", "E"].map(|c| format!("{c}{r}")));
+    all.filter_map(|a| value(h, &a).as_text().map(|t| format!("{a}={t}"))).collect::<Vec<_>>().join(" ")
+}
+
+/// From D9: `keys` and "x" in one frame (`one`) or each in its own, then "7", "y" and Enter.
+fn keys_then_typing(keys: &[(Key, Modifiers)], one: bool, sheets_keys: bool) -> String {
+    let mut h = harness();
+    h.state_mut().ui.sheets_keys = sheets_keys;
+    h.state_mut().session.execute("selection.set", json!({"cell": "D9"})).unwrap();
+    h.run_steps(2);
+    let frames = keys.iter().map(|(k, m)| {
+        press(*k).map(|e| match e {
+            Event::Key { key, physical_key, pressed, repeat, .. } => Event::Key { key, physical_key, pressed, repeat, modifiers: *m },
+            e => e,
+        })
+    });
+    for events in frames {
+        h.input_mut().events.extend(events);
+        if !one {
+            h.run_steps(2);
+        }
+    }
+    h.input_mut().events.push(press(Key::X)[0].clone());
+    h.input_mut().events.push(Event::Text("x".into()));
+    h.run_steps(2);
+    for t in ["7", "y"] {
+        h.input_mut().events.push(Event::Text(t.into()));
+        h.run_steps(2);
+    }
+    h.input_mut().events.extend(press(Key::Enter));
+    h.run_steps(4);
+    filled(&h)
+}
+
+/// StarSheets card 674: the first letter was lost after Ctrl+Home, and entered by itself after an arrow.
+#[test]
+fn a_key_and_a_letter_in_one_frame_count_in_their_order() {
+    let ctrl = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+    let none = Modifiers::NONE;
+    for sheets_keys in [false, true] {
+        for (keys, want) in [
+            (vec![(Key::Home, ctrl)], "A1=x7y"),
+            (vec![(Key::ArrowDown, none)], "D10=x7y"),
+            (vec![(Key::ArrowDown, none), (Key::ArrowLeft, none)], "C10=x7y"),
+            (vec![(Key::Tab, none)], "E9=x7y"),
+            (vec![(Key::Home, none)], "A9=x7y"),
+            (vec![(Key::F2, none)], "D9=x7y"),
+            (vec![(Key::B, ctrl)], "D9=x7y"),
+        ] {
+            for one in [false, true] {
+                assert_eq!(keys_then_typing(&keys, one, sheets_keys), want, "{keys:?}, one frame {one}, sheets_keys {sheets_keys}");
+            }
+        }
+    }
+}
+
+/// The character a shortcut's own key types starts no edit.
+#[test]
+fn a_shortcuts_own_character_starts_no_edit() {
+    let mut h = harness();
+    let shift = Modifiers::SHIFT;
+    h.input_mut().events.push(Event::Key { key: Key::Space, physical_key: Some(Key::Space), pressed: true, repeat: false, modifiers: shift });
+    h.input_mut().events.push(Event::Text(" ".into()));
+    h.run_steps(3);
+    assert!(h.state().editor.is_none());
+}
+
+/// A cell being typed in: a key that enters it and the next letter in one frame.
+#[test]
+fn entering_and_the_next_letter_in_one_frame() {
+    for (key, want) in [(Key::Enter, "B2=ab B3=cd"), (Key::Tab, "B2=ab C2=cd"), (Key::ArrowDown, "B2=ab B3=cd")] {
+        let mut h = harness();
+        for t in ["a", "b"] {
+            h.input_mut().events.push(Event::Text(t.into()));
+            h.run_steps(2);
+        }
+        h.input_mut().events.extend(press(key));
+        h.input_mut().events.push(press(Key::C)[0].clone());
+        h.input_mut().events.push(Event::Text("c".into()));
+        h.run_steps(3);
+        h.input_mut().events.push(Event::Text("d".into()));
+        h.run_steps(2);
+        h.input_mut().events.extend(press(Key::Enter));
+        h.run_steps(4);
+        assert_eq!(filled(&h), want, "{key:?}");
+    }
+}

@@ -34,15 +34,11 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
         m.set_focus_lock_filter(resp.id, egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true })
     });
     let events = grid_events(app, ctx, sh);
-    // A shortcut key that also types a character (Shift+Space sends Text(" ")) must not start an edit.
-    let shortcut_pressed = events.iter().any(|e| {
-        matches!(e, egui::Event::Key { pressed: true, modifiers: m, key, .. }
-            if !m.alt && (m.ctrl || m.command || (m.shift && *key == egui::Key::Space)))
-    });
     let page = ((geo.cells.height() / geo.z) / sh.default_row_height).floor().max(1.0) as i64;
-    // Alt shortcuts type their character too on Windows and Linux (Alt+= sends Text("=")): once
-    // a shortcut ran, that text must not start an edit over what it just did.
-    let mut shortcut_ran = false;
+    // Whether the last key was a shortcut that also types its character: Shift+Space sends
+    // Text(" "), Alt+= sends Text("=") on Windows and Linux. That text must not start an edit over
+    // what the shortcut did; a letter of the key pressed after it does (StarSheets card 674).
+    let mut shortcuts_text = false;
     let mut events = events.into_iter();
     while let Some(ev) = events.next() {
         match ev {
@@ -59,7 +55,7 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
             // PRIMARY middle-click paste belongs to egui's TextEdit; the grid has no caret to
             // insert text at, so a middle click on a cell is deliberately not a paste.
             egui::Event::MiddleClickPaste { .. } => {}
-            egui::Event::Text(_) if shortcut_pressed || shortcut_ran => {}
+            egui::Event::Text(_) if shortcuts_text => {}
             egui::Event::Text(text) if text.chars().all(|c| !c.is_control()) && !text.is_empty() => {
                 // Keys typed faster than frames arrive together (card 132: up to 9 letters per
                 // cell were lost). The letters after the first go straight into the new edit's
@@ -121,16 +117,17 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
                     rest.insert(0, c);
                 }
                 rest.extend(events.filter(is_typing));
-                if !rest.is_empty() {
-                    app.typed_ahead = (ctx.cumulative_pass_nr(), rest);
-                    ctx.request_repaint();
-                }
+                leave_to_editor(app, ctx, rest);
                 return;
             }
             egui::Event::Key { key, physical_key, pressed: true, modifiers: m, .. } => {
                 use egui::Key;
+                shortcuts_text = !is_action_key(key) && !m.alt && (m.ctrl || m.command || (m.shift && key == Key::Space));
                 if crate::keymap::dispatch(app, ctx, key, physical_key, m, geo, sh) {
-                    shortcut_ran = true;
+                    shortcuts_text = !is_action_key(key);
+                    if keys_go_elsewhere(app) {
+                        return;
+                    }
                     continue;
                 }
                 let cmd = m.command;
@@ -239,9 +236,33 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
                     }
                     _ => {}
                 }
+                if app.editor.is_some() {
+                    // F2 or Enter opened the cell: what was pressed after it is the editor's.
+                    leave_to_editor(app, ctx, events.filter(is_typing).collect());
+                    return;
+                }
+                if keys_go_elsewhere(app) {
+                    return;
+                }
             }
             _ => {}
         }
+    }
+}
+
+/// Whether what the last key opened owns the keyboard: later keys of the frame are not for the cells.
+fn keys_go_elsewhere(app: &SheetApp) -> bool {
+    app.dialog.is_some() || app.message.is_some() || app.text_box_editor.is_some() || app.grid.list_picker.is_some() || app.macros.question.is_some()
+}
+
+/// The grid opened the cell editor and did every key up to there. The editor drawn later in this
+/// frame must not do them again (Down and a letter in one frame entered the letter at once);
+/// `rest`, the keys pressed after them, reach it in the next pass.
+fn leave_to_editor(app: &mut SheetApp, ctx: &egui::Context, rest: Vec<egui::Event>) {
+    ctx.input_mut(|i| i.events.retain(|e| matches!(e, egui::Event::Key { pressed: false, .. }) || !is_typing(e)));
+    if !rest.is_empty() {
+        app.typed_ahead = (ctx.cumulative_pass_nr(), rest);
+        ctx.request_repaint();
     }
 }
 
