@@ -65,6 +65,8 @@ pub struct EditState {
     /// Python mode: the text is a Python cell's code, edited in the formula bar's code editor and
     /// committed with Ctrl+Enter (Cmd+Enter on macOS) through `python.set`.
     pub python: bool,
+    /// Not drawn yet: the text box starts with nothing to undo, not with the cell before it.
+    pub new_box: bool,
 }
 
 /// A digest of the order of `wb`'s sheets by identity: it changes when a sheet is inserted,
@@ -104,6 +106,7 @@ impl EditState {
             completion: None,
             original,
             python: false,
+            new_box: true,
         }
     }
 

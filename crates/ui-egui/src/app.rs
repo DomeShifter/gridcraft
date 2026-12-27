@@ -20,6 +20,7 @@ mod files;
 pub(crate) mod fonts;
 mod input;
 mod keys;
+pub(crate) mod open_cell;
 mod prefs;
 mod print;
 mod quit;
@@ -46,6 +47,8 @@ impl SheetApp {
             printing: Default::default(),
             print_feedback_seen: None,
             typed_ahead: Default::default(),
+            for_open_cell: Vec::new(),
+            paste_asked: None,
             synthetic: Default::default(),
             synthetic_pending: false,
             synthetic_injected_at_pass: None,

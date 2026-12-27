@@ -99,7 +99,7 @@ fn wrap(r: Result<Json, String>) -> Outcome {
 /// Runs a command for an agent. Commands that move the selection scroll the active cell into
 /// view, as the Go To dialog, the Name Box and the arrow keys do.
 fn run(app: &mut SheetApp, id: &str, params: Json) -> Result<Json, String> {
-    let r = app.run(id, params);
+    let r = app.run_beside(id, params);
     if r.is_ok() && matches!(id, "edit.goTo" | "edit.goToSpecial" | "selection.set" | "selection.move") {
         app.grid.ensure_visible = true;
     }
@@ -360,7 +360,7 @@ pub fn handle(app: &mut SheetApp, ctx: &egui::Context, method: &str, p: &Json) -
                     }
                     let params = crate::dialogs::build_params(&d);
                     let home = app.ui_window();
-                    let r = app.run(cmd, params);
+                    let r = app.run_beside(cmd, params);
                     if r.is_err() {
                         app.return_dialog(home, d);
                     }

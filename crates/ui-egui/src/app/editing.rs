@@ -14,6 +14,7 @@ impl SheetApp {
         if from_formula_bar && formula_bar::active_spill_anchor(self).is_some() {
             return;
         }
+        self.for_open_cell.clear();
         if let Err(e) = self.commit_text_box_edit() {
             self.message = Some(("Text Box".into(), clean_error(&e)));
             return;
@@ -118,8 +119,13 @@ impl SheetApp {
 
     /// Commits the cell and text-box drafts, as Enter would, before a command that can show
     /// another workbook or write this one to a file, so a draft never lands in another workbook.
-    /// A draft its workbook refuses stays open with the reason shown, and the command doesn't run.
-    pub(crate) fn settle_drafts(&mut self) -> Result<(), String> {
+    /// A draft its workbook refuses stays open with the reason shown, and the command doesn't run;
+    /// so does one that entering would drop, and half a formula ([`SheetApp::enter_open_cell`]).
+    pub fn settle_drafts(&mut self) -> Result<(), String> {
+        if let Some(why) = self.cannot_enter() {
+            self.message = Some(("GridCraft".into(), why.clone()));
+            return Err(why);
+        }
         if !self.commit_edit(0, 0, false, false) {
             return Err(self.message.as_ref().map(|(_, m)| m.clone()).unwrap_or_else(|| "The cell being edited can't be entered.".into()));
         }
@@ -288,6 +294,7 @@ impl SheetApp {
 
     pub fn cancel_edit(&mut self) {
         self.editor = None;
+        self.for_open_cell.clear();
         self.session.mode = gridcraft_engine::Mode::Ready;
     }
 
@@ -295,6 +302,7 @@ impl SheetApp {
     /// yet for a cell that isn't a Python cell. A cell inside a spill isn't edited, as with the
     /// formula bar's other entry paths.
     pub fn begin_python_edit(&mut self) {
+        self.for_open_cell.clear();
         if formula_bar::active_spill_anchor(self).is_some() {
             return;
         }
@@ -499,10 +507,10 @@ mod protected_cell_tests {
         let mut app = protected_book();
         app.run("selection.set", json!({"cell": "C2"})).unwrap();
         app.begin_edit(Some("typed".into()), false);
-        // The sheet is unprotected, C2 locked, and the sheet protected again while the draft is open.
-        app.run("review.unprotectSheet", json!({})).unwrap();
-        app.run("home.formatCells", json!({"range": "C2", "style": {"protection": {"locked": true}}})).unwrap();
-        app.run("review.protectSheet", json!({})).unwrap();
+        // Somebody else unprotects the sheet, locks C2 and protects it again while the draft is open.
+        app.session.execute("review.unprotectSheet", json!({})).unwrap();
+        app.session.execute("home.formatCells", json!({"range": "C2", "style": {"protection": {"locked": true}}})).unwrap();
+        app.session.execute("review.protectSheet", json!({})).unwrap();
 
         assert!(app.commit_edit(0, 0, false, false), "the refused draft is handled, not left open");
         assert!(app.editor.is_none());

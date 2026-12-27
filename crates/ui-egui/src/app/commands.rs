@@ -1,26 +1,37 @@
 use super::{
     INTERFACE_SCALE_MAX, INTERFACE_SCALE_MIN, Json, NoticeKind, SheetApp, UiRequest, backstage, clamp_interface_scale, clean_error, dialogs,
-    formula_locale, i18n, json, now_ms, printing,
+    formula_locale, i18n, json, now_ms, open_cell, printing,
 };
 
 impl SheetApp {
     /// Runs an engine command (or a UI command) and handles UI requests it makes.
     pub fn run(&mut self, id: &str, params: Json) -> Result<Json, String> {
         let r = self.run_command(id, params);
+        self.note_copy(id, &r);
+        r
+    }
+
+    pub(super) fn note_copy(&mut self, id: &str, r: &Result<Json, String>) {
         // This copy leaves the system clipboard alone: note what it holds, so Paste can tell
         // that GridCraft's copy is newer while that text is still there.
         if matches!(id, "edit.copy" | "edit.cut") && r.is_ok() {
             self.clipboard_text_at_copy = self.system_clipboard_text();
             self.cut_text = if id == "edit.cut" { self.clipboard_text_at_copy.clone() } else { None };
         }
-        r
     }
 
     pub(super) fn run_command(&mut self, id: &str, params: Json) -> Result<Json, String> {
-        let switches_window = id.starts_with("window.")
-            || matches!(id, "view.newWindow" | "view.hideWindow" | "view.unhideWindow")
-            || (id == "view.switchWindows" && ["window", "doc"].iter().any(|k| params.get(*k).is_some_and(|d| !d.is_null())));
-        if id.starts_with("file.") || switches_window {
+        if !open_cell::settles_drafts(id, &params)
+            && let Some(done) = self.apply_open_cell_rule(id, &params)
+        {
+            return done;
+        }
+        self.run_now(id, params)
+    }
+
+    /// Runs the command whatever is being typed (see `open_cell`).
+    pub(super) fn run_now(&mut self, id: &str, params: Json) -> Result<Json, String> {
+        if open_cell::settles_drafts(id, &params) {
             self.settle_drafts()?;
         }
         if matches!(id, "file.save" | "file.saveAs" | "file.saveBytes") {
@@ -138,7 +149,7 @@ impl SheetApp {
     }
 
     /// Shows a command error: a toast for an unavailable command, else a message box.
-    pub(super) fn alert(&mut self, e: String) {
+    pub fn alert(&mut self, e: String) {
         // Shown in the window the user ends up in, also after a command that switched windows.
         self.follow_active_window();
         if e.contains("is not available right now") {
@@ -347,6 +358,9 @@ impl SheetApp {
     pub fn open_dialog(&mut self, name: &str, params: Json) {
         if let Err(e) = self.commit_text_box_edit() {
             self.message = Some(("Text Box".into(), clean_error(&e)));
+            return;
+        }
+        if name == "insertFunction" && self.ready_for_function().is_err() {
             return;
         }
         // A protection action taken while a reference box picks on another sheet is for the

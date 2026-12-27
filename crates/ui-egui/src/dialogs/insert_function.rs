@@ -110,16 +110,15 @@ pub(super) fn insert_function(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dia
     ok_cancel(ui, confirm, &mut open);
     // The function counts as recently used once the formula is entered (the engine notes it).
     if *confirm && let Some(f) = hits.get(d.list_index) {
+        if app.function_in_open_formula(&f.name, false) {
+            return;
+        }
         let n = app
             .session
             .active()
             .map(|doc| crate::formula_locale::completion_name(&f.name, locale, &doc.wb, doc.wb.active_sheet()))
             .unwrap_or(&f.name);
-        let cur = app.editor.as_ref().map(|e| e.text.clone());
-        let text = match cur {
-            Some(t) if t.starts_with('=') => format!("{t}{n}("),
-            _ => format!("={n}("),
-        };
+        let text = format!("={n}(");
         app.begin_edit(Some(text), false);
     }
     if !open {

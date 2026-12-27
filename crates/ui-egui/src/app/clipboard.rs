@@ -32,6 +32,10 @@ impl SheetApp {
     /// clipboard is pasted instead, which reports "Nothing to paste.". Other text means the
     /// clipboard has moved on, so the cut's text is forgotten and pastes normally later.
     pub fn paste_external(&mut self, text: String) {
+        // Into the text being typed, where its caret is.
+        if self.editor.is_some() {
+            return self.send_to_open_cell(egui::Event::Paste(text));
+        }
         if Self::same_clipboard_text(Some(&text), self.cut_text.as_deref()) {
             if self.session.clipboard.is_none() {
                 return self.run_or_alert("edit.paste", json!({}));
@@ -53,10 +57,11 @@ impl SheetApp {
     /// clipboard is pasted.
     pub fn paste_from_clipboard(&mut self) {
         if self.services.paste_start.as_mut().is_some_and(|start| start()) {
+            self.note_paste_place();
             return;
         }
         match self.system_clipboard_text() {
-            Some(text) if self.session.clipboard.is_none() || self.clipboard_text_at_copy.as_ref() != Some(&text) => self.paste_external(text),
+            Some(text) if self.editor.is_some() || self.session.clipboard.is_none() || self.clipboard_text_at_copy.as_ref() != Some(&text) => self.paste_external(text),
             Some(_) => self.run_or_alert("edit.paste", json!({})),
             None => match self.services.paste_image.as_mut().and_then(|read| read()) {
                 Some(image) => self.paste_picture(image),

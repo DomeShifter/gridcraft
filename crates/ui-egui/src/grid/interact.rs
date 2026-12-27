@@ -338,6 +338,9 @@ fn handle_column_header_press(app: &mut SheetApp, input: &InteractionInput<'_>, 
             point_header_first_move(app, input);
             return;
         }
+        if app.enter_open_cell().is_err() {
+            return;
+        }
         // An armed Format Painter paints the columns dragged over instead of moving them.
         if resp.drag_started()
             && !mods.any()
@@ -368,6 +371,9 @@ fn handle_row_header_press(app: &mut SheetApp, input: &InteractionInput<'_>, p: 
         let r = geo.row_at(sh, p.y);
         if point_header(app, wb, sh, RangeRef::rows(r, r), mods.shift, mods.command) {
             point_header_first_move(app, input);
+            return;
+        }
+        if app.enter_open_cell().is_err() {
             return;
         }
         let range = if mods.shift { RangeRef::rows(sel.anchor.row.min(r), sel.anchor.row.max(r)) } else { RangeRef::rows(r, r) };
@@ -403,6 +409,9 @@ fn handle_press(app: &mut SheetApp, input: &InteractionInput<'_>) {
         return;
     }
     if in_corner {
+        if app.enter_open_cell().is_err() {
+            return;
+        }
         note_selecting_press(app);
         let _ = app.session.run("selection.set", json!({"range": RangeRef::all().a1()}));
         return;
@@ -617,6 +626,7 @@ fn handle_context_menu_and_keyboard(app: &mut SheetApp, input: &InteractionInput
     // Right-click: context menu.
     if resp.secondary_clicked()
         && let Some(p) = pos
+        && app.enter_open_cell().is_ok()
     {
         if in_cells && !sel.contains(geo.cell_at(sh, p)) {
             let _ = app.session.run("selection.set", json!({"cell": geo.cell_at(sh, p).a1()}));

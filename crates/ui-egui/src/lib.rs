@@ -117,6 +117,7 @@ mod clock;
 mod services;
 mod state;
 
+pub use app::open_cell::{KEEPS_OPEN_CELL, OpenCell, open_cell_rule};
 pub use clock::{monotonic_ms, now_ms};
 pub use services::{Chrome, Inbox, Services};
 pub use state::{NoticeKind, OpenWindow, SaveAnswer, SheetView};
@@ -345,6 +346,10 @@ pub struct SheetApp {
     /// with the pass they came in: the next pass puts them ahead of its own input, so the editor
     /// gets them instead of the grid dropping them (fast typing lost letters, StarSheets card 132).
     pub(crate) typed_ahead: (u64, Vec<egui::Event>),
+    /// Keys and pastes a command gives the open cell's box (Undo, Redo and Paste of a menu).
+    pub(crate) for_open_cell: Vec<egui::Event>,
+    /// Where Paste was chosen, while the system clipboard's answer is awaited.
+    pub(crate) paste_asked: Option<app::open_cell::PastePlace>,
     /// Synthetic input from agents, one batch per step (drags need several steps).
     pub synthetic: std::collections::VecDeque<Vec<egui::Event>>,
     /// The front synthetic batch was injected into `RawInput` but no `ui` pass has applied it

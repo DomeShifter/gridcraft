@@ -80,6 +80,7 @@ mod note_menu_on_a_comment;
 mod nowrap_line_breaks;
 mod number_stored_as_text;
 mod objects;
+mod open_cell;
 mod open_encrypted;
 mod outline;
 mod page_layout_view;

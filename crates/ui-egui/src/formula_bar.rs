@@ -575,6 +575,28 @@ pub(crate) const CELL_INK: &str = "gridcraft.cell_editor.ink";
 pub(crate) const CELL_EDITOR_SHOWN: &str = "gridcraft.cell_editor.shown";
 
 pub fn editor_widget(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, font: FontId, multiline: bool, width: f32, max_height: f32) -> EditorInfo {
+    use crate::app::open_cell;
+    let bar = egui::Id::unique("gridcraft.formula_bar");
+    let shown = app.view_key();
+    let Some(ed) = app.editor.as_mut() else { return EditorInfo::default() };
+    if std::mem::take(&mut ed.new_box) {
+        for id in [bar, egui::Id::unique("gridcraft.cell_editor")] {
+            if let Some(mut state) = TextEdit::load_state(ui.ctx(), id) {
+                state.clear_undoer();
+                state.store(ui.ctx(), id);
+            }
+        }
+    }
+    // The box being typed in; the bar while the edited sheet isn't the one shown.
+    let typed_in = ed.python || ed.from_formula_bar == (id == bar) || (id == bar && shown != Some((ed.doc, ed.sheet)));
+    open_cell::letters_before_press(app, ui, id);
+    let given = if typed_in { open_cell::give_events(app, ui, id) } else { Vec::new() };
+    let info = editor_field(app, ui, id, font, multiline, width, max_height);
+    open_cell::take_back(ui, &given);
+    info
+}
+
+fn editor_field(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, font: FontId, multiline: bool, width: f32, max_height: f32) -> EditorInfo {
     if app.editor.as_ref().is_some_and(|e| e.python) {
         // Python mode edits in the formula bar only.
         if id != egui::Id::unique("gridcraft.formula_bar") {

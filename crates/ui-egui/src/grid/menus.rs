@@ -657,7 +657,7 @@ pub(super) fn fill_options_tag(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo,
         }
     });
     if let Some(mode) = chosen {
-        if let Err(e) = app.run("edit.undo", json!({})) {
+        if let Err(e) = app.run_beside("edit.undo", json!({})) {
             app.grid.fill_tag = None;
             app.message = Some(("GridCraft".into(), crate::clean_error(&e)));
             return;

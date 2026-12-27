@@ -265,6 +265,10 @@ pub(super) fn list_picker(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, was_
             }
         });
     });
+    // A choice takes the place of what was being typed in the same cell.
+    if chosen.is_some_and(|k| k < items.len()) {
+        app.drop_draft_of(c);
+    }
     match chosen {
         // Multiple selections: a pick ticks or unticks the item and the list stays open; the
         // ticked items are kept in the list's order.
