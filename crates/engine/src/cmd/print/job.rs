@@ -55,9 +55,16 @@ impl PrintJob {
         let all = layouts.iter().enumerate().flat_map(|(layout, l)| (0..l.pages.len()).map(move |index| (layout, index)));
         let mut pages: Vec<JobPage> = all.zip(1..).map(|((layout, index), number)| JobPage { layout, index, number }).collect();
         let all_pages = pages.len();
-        // Layouts stop at the limit, so at the limit pages may be missing.
-        let wanted: usize = layouts.iter().map(|l| l.row_bands.len().saturating_mul(l.col_bands.len())).fold(0, usize::saturating_add);
-        let cut = wanted > all_pages || layouts.iter().any(|l| l.row_bands.len() >= MAX_PAGES || l.col_bands.len() >= MAX_PAGES);
+        // Pages stop at the limit: within a sheet's rows or columns, among its pages, or before the
+        // last sheet of a whole workbook (taken as cut, whether or not that sheet has anything).
+        let short = |l: &SheetLayout| {
+            let ends_early = |bands: &[(u32, u32)], end: u32| bands.last().is_some_and(|b| b.1 < end);
+            ends_early(&l.row_bands, l.area.end.row)
+                || ends_early(&l.col_bands, l.area.end.col)
+                || l.pages.len() < l.row_bands.len().saturating_mul(l.col_bands.len())
+        };
+        let more_sheets = opts.all_sheets && layouts.last().is_some_and(|l| l.sheet + 1 < wb.sheets.len());
+        let cut = layouts.iter().any(short) || (all_pages >= MAX_PAGES && more_sheets);
         if let Some(chosen) = &opts.pages {
             pages.retain(|p| chosen.iter().any(|(a, b)| (*a..=*b).contains(&p.number)));
         }

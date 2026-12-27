@@ -87,6 +87,10 @@ fn a_print_that_leaves_pages_out_says_so() {
     s.execute("cell.set", json!({"cell": "A200000", "input": "end"})).unwrap();
     let v = s.execute("file.printPreview", json!({"page": 1})).unwrap();
     assert_eq!((&v["pages"], &v["cut"]), (&json!(MAX_PAGES), &json!(true)));
+    // Exactly as many pages as there may be: 45 rows each, and nothing is left out.
+    let full = format!("A1:A{}", 45 * MAX_PAGES);
+    let v = s.execute("file.printPreview", json!({"page": 1, "range": full})).unwrap();
+    assert_eq!((&v["pages"], &v["cut"]), (&json!(MAX_PAGES), &json!(false)));
 }
 
 #[test]
