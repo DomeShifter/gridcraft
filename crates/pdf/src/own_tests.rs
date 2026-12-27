@@ -202,3 +202,21 @@ fn tabs_and_invisible_characters() {
     assert_eq!(text_width(font, 1000.0, "\u{200B}\u{FEFF}\r"), 0.0);
     assert_eq!(text_width(font, 1000.0, ""), 0.0);
 }
+
+/// A Chinese or Japanese list: thousands of different letters that only the browser can draw, in
+/// regular, bold and italic. As pictures of four bytes a pixel they took up 2 GB of the page's memory.
+#[test]
+fn a_long_chinese_list_takes_little_memory() {
+    let draw: DrawLetter = Arc::new(|_| {
+        let rgba = (0..245 * 247).flat_map(|i| [0, 0, 0, if (i / 9) % 5 == 0 { 255 } else { 0 }]).collect();
+        Some(LetterPicture { width: 245, height: 247, rgba, colour: false, em: 256.0, left: 0.0, top: 200.0, advance: 256.0 })
+    });
+    let styles = ["regular", "bold", "italic"].map(|n| own_font(n, &[face(UBUNTU_LIGHT)], Some(draw.clone())).unwrap());
+    for c in ('\u{4E00}'..).take(100) {
+        for font in styles {
+            assert!(text_width(font, 11.0, &c.to_string()) > 10.9);
+        }
+    }
+    let each = crate::own::pictures_held() / 100;
+    assert!(each < 5_000, "{each} bytes for each letter: 5,000 letters are {} MB", each * 5_000 / 1_000_000);
+}

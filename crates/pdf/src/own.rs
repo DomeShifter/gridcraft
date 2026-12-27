@@ -242,6 +242,12 @@ pub(crate) fn forget_lines() {
     KEPT.with_borrow_mut(|k| *k = Kept::default());
 }
 
+/// Bytes that the pictures of letters take up now.
+#[cfg(test)]
+pub(crate) fn pictures_held() -> usize {
+    KEPT.with_borrow(|k| k.pictures.values().flatten().map(|p| p.rgba.len()).sum())
+}
+
 /// Sets one line of text.
 pub(crate) fn set_line(font: OwnFont, text: &str) -> Arc<Line> {
     if let Some(line) = KEPT.with_borrow(|k| k.lines.get(&font)?.get(text).cloned()) {
