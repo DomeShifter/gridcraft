@@ -7,7 +7,6 @@ pub(crate) struct HeldClick {
     pass: u64,
     after: usize,
     events: Vec<egui::Event>,
-    modifiers: egui::Modifiers,
 }
 
 impl SheetApp {
@@ -23,7 +22,6 @@ impl SheetApp {
             // eframe gives the same input again when no pass took it: the keys still stand first.
             let at = if held.pass == pass { held.after.min(raw.events.len()) } else { 0 };
             raw.events.splice(at..at, held.events);
-            raw.modifiers = held.modifiers;
         }
         // Keys the last pass left for this one stand before all of these.
         let ahead = !self.typed_ahead.1.is_empty() && self.typed_ahead.0 + 1 == pass;
@@ -35,7 +33,7 @@ impl SheetApp {
         let Some(press) = raw.events[from..].iter().position(|e| matches!(e, Event::PointerButton { pressed: true, .. })) else { return };
         let after = from + press;
         let events = raw.events.split_off(after);
-        self.held_click = Some(HeldClick { viewport: raw.viewport_id, pass, after, events, modifiers: raw.modifiers });
+        self.held_click = Some(HeldClick { viewport: raw.viewport_id, pass, after, events });
         ctx.request_repaint();
     }
 

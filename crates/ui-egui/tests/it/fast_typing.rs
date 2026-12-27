@@ -236,19 +236,16 @@ fn a_held_click_keeps_its_place_in_input_given_twice() {
         modifiers: Modifiers::SHIFT,
     };
     let mut raw = egui::RawInput {
-        events: vec![Event::Text("a".into()), click(true), click(false)],
-        modifiers: Modifiers::SHIFT,
+        events: vec![Event::Text("a".into()), click(true), click(false), Event::ModifiersChanged(Modifiers::NONE)],
         ..Default::default()
     };
     h.state_mut().raw_input_hook(&ctx, &mut raw);
     assert_eq!(raw.events, [Event::Text("a".into())]);
     raw.events.push(Event::Text("b".into()));
-    raw.modifiers = Modifiers::NONE;
     h.state_mut().raw_input_hook(&ctx, &mut raw);
     assert_eq!(raw.events, [Event::Text("a".into())]);
     h.step();
     let mut next = egui::RawInput::default();
     h.state_mut().raw_input_hook(&ctx, &mut next);
-    assert_eq!(next.events, [click(true), click(false), Event::Text("b".into())]);
-    assert_eq!(next.modifiers, Modifiers::SHIFT, "Shift was down for the click");
+    assert_eq!(next.events, [click(true), click(false), Event::ModifiersChanged(Modifiers::NONE), Event::Text("b".into())]);
 }
