@@ -430,6 +430,7 @@ fn read_html_table(name: &str, kind: Option<FileKind>, bytes: &[u8], csv_as_text
     let read = gridcraft_xlsx::read_csv_with_report(tsv.as_bytes(), &opts).map_err(|e| EngineError::Other(e.to_string()));
     Some(read.map(|(mut wb, report)| {
         wb.csv_delimiter = None;
+        wb.csv_date = None;
         // Header cells are bold and centred on top of the style the CSV reader gave them, so a
         // date in a header keeps its date format.
         let headers: Vec<CellRef> = rows
@@ -558,8 +559,18 @@ pub fn source_path(path: &str) -> Option<std::path::PathBuf> {
 /// Save As CSV/Text writes "the text and values as they are displayed in cells" with "all
 /// characters in each cell" (Microsoft Support, *Excel formatting and features that are not
 /// transferred to other file formats*): number formats applied, never column-width `#####`.
+///
+/// The same bytes whoever's settings are in force. Refused for a file that was cut on opening (`Workbook::csv_cut`):
+/// the rows and columns that are not in the sheet would be gone.
 fn csv(wb: &Workbook, sh: &Sheet, delimiter: u8) -> Result<Vec<u8>> {
+    if wb.csv_cut {
+        return Err(EngineError::Other(CUT_FILE.into()));
+    }
+    let _scope = gridcraft_core::parse::LocaleScope::text_file();
     gridcraft_xlsx::write_csv(sh, delimiter, |c| {
+        if let Some(text) = date_with_whole_year(wb, sh, c) {
+            return text;
+        }
         // General's grid-width formatting rounds large identifiers to scientific notation.
         // Delimited files have no column width, so preserve the whole numeric value instead.
         if wb.styles.get(sh.style_id(c)).num_fmt.as_str().eq_ignore_ascii_case("General")
@@ -572,6 +583,21 @@ fn csv(wb: &Workbook, sh: &Sheet, delimiter: u8) -> Result<Vec<u8>> {
         }
     })
     .map_err(|e| EngineError::Other(e.to_string()))
+}
+
+/// Why a file that was cut on opening isn't written.
+pub const CUT_FILE: &str = "This file has more rows or columns than a sheet can hold, so only a part of it is open. Save as .xlsx to keep that part.";
+
+/// A date shown with a two-digit year that would be read back in another century (2 digits mean 1930 to 2029), with
+/// all four.
+fn date_with_whole_year(wb: &Workbook, sh: &Sheet, c: CellRef) -> Option<String> {
+    let code = wb.styles.get(sh.style_id(c)).num_fmt.as_str();
+    let gridcraft_core::Value::Number(n) = sh.value(c) else { return None };
+    if !code.contains("yy") || code.contains("yyy") || gridcraft_xlsx::text_date_form(code).is_none() {
+        return None;
+    }
+    let year = gridcraft_core::date::datetime_from_serial(wb.date_system, n)?.year;
+    (!(1930..=2029).contains(&year)).then(|| crate::display::value_text_as(wb, &sh.value(c), &code.replace("yy", "yyyy")))
 }
 
 /// A UTF-8 byte-order mark. Excel reads a CSV without one in the computer's old code page, so
@@ -1140,5 +1166,7 @@ pub fn image_size(data: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
+#[cfg(test)]
+mod csv_dates_tests;
 #[cfg(test)]
 mod tests;

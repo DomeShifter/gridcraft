@@ -421,3 +421,36 @@ fn csv_used_range_limit_is_enforced_while_reading() {
     // No limit by default.
     assert!(read_csv(dense, &CsvOptions::default()).is_ok());
 }
+
+#[test]
+fn a_date_after_the_first_rows_decides_a_column_they_leave_open() {
+    let mut src = "When\n".to_string() + &"03/04/2026\n".repeat(400);
+    let (wb, _) = read_csv_with_report(src.as_bytes(), &CsvOptions::default()).unwrap();
+    assert_eq!(v(&wb, 1, 0), date(2026, 3, 4), "nothing says, so the region's order");
+    src.push_str("31/05/2026\n");
+    let (wb, report) = read_csv_with_report(src.as_bytes(), &CsvOptions::default()).unwrap();
+    assert_eq!((v(&wb, 1, 0), v(&wb, 401, 0)), (date(2026, 4, 3), date(2026, 5, 31)));
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+}
+
+#[test]
+fn versions_and_sections_are_no_dates() {
+    let wb = read_csv(b"1.2.3,1.10.0,1-2-3,10.1.26\n", &CsvOptions::default()).unwrap();
+    for (col, text) in ["1.2.3", "1.10.0", "1-2-3"].into_iter().enumerate() {
+        assert_eq!(v(&wb, 0, col as u32), Value::text(text));
+    }
+    assert_eq!(v(&wb, 0, 3), date(2026, 10, 1));
+}
+
+/// Card 668: rows or columns that are left out make it a part of a file; empty ones don't.
+#[test]
+fn a_file_cut_on_opening_says_so() {
+    let read = |src: &str| crate::csv::read_csv_rows(src.as_bytes(), &CsvOptions::default(), 2).unwrap();
+    for (src, cut) in [("a\nb\n", false), ("a\nb\n\n,,\n", false), ("a\nb\n\n,c\n", true), ("a\nb\nc", true)] {
+        let (wb, report) = read(src);
+        assert_eq!((wb.csv_cut, report.warnings.len()), (cut, usize::from(cut)), "{src:?}");
+    }
+    let wide = ",".repeat(MAX_COLS as usize);
+    assert!(!read(&wide).0.csv_cut, "only empty fields past the last column");
+    assert!(read(&(wide + "x\n1")).0.csv_cut);
+}

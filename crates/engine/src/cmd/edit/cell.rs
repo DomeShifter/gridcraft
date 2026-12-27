@@ -59,7 +59,8 @@ pub(crate) fn input_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gri
                 None
             };
             if let Some(code) = auto {
-                cell.style = wb.styles.derive(style, |s| s.num_fmt = gridcraft_model::NumFmt::new(code));
+                let own = text_file_date(wb, sheet, at, code, None);
+                cell.style = wb.styles.derive(style, |s| s.num_fmt = gridcraft_model::NumFmt::new(own.as_deref().unwrap_or(code)));
             }
         }
         return Ok(Some(cell));
@@ -79,7 +80,8 @@ pub(crate) fn input_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gri
     if let Some(code) = parsed.format {
         let cur = wb.styles.get(style).num_fmt.as_str().to_string();
         if cur == "General" {
-            style = wb.styles.derive(style, |s| s.num_fmt = gridcraft_model::NumFmt::new(code));
+            let own = text_file_date(wb, sheet, at, code, Some(&parsed.value));
+            style = wb.styles.derive(style, |s| s.num_fmt = gridcraft_model::NumFmt::new(own.as_deref().unwrap_or(code)));
         }
     }
     // Wrap text automatically when the input has line breaks (Alt+Enter).
@@ -87,6 +89,38 @@ pub(crate) fn input_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gri
         style = wb.styles.derive(style, |s| s.align.wrap = true);
     }
     Ok(Some(Cell { value: parsed.value, formula: None, style, py: None }))
+}
+
+/// The format of a new date in a workbook read from a text file, where typed input would give it `code`: the form of
+/// the nearest date above in its column, else below, else the file's own (`Workbook::csv_date`). Not the one of
+/// whoever types: the file keeps only the text, and `3/4/2026` in a file of day-first dates is read back as 3 April.
+/// `None` for anything but a date with a day, and for other workbooks.
+fn text_file_date(wb: &gridcraft_model::Workbook, sheet: usize, at: CellRef, code: &str, value: Option<&Value>) -> Option<String> {
+    let region = wb.csv_date.as_deref()?;
+    if !code.contains('d') {
+        return None;
+    }
+    let sh = wb.sheet(sheet)?;
+    let date_at = |row: u32| {
+        let cell = sh.cells.get(CellRef::new(row, at.col)).filter(|c| matches!(c.value, Value::Number(_)))?;
+        let code = wb.styles.get(cell.style).num_fmt.as_str();
+        gridcraft_xlsx::text_date_form(code).map(|date| (date.to_string(), code.to_string()))
+    };
+    let last = sh.used_range().map_or(0, |r| r.end.row);
+    let (date, whole) = (0..at.row)
+        .rev()
+        .find_map(date_at)
+        .or_else(|| (at.row.saturating_add(1)..=last).find_map(date_at))
+        .unwrap_or_else(|| (region.to_string(), region.to_string()));
+    if !code.contains('h') {
+        return Some(date);
+    }
+    // With a time: as the column writes it, unless that would leave out seconds that were typed.
+    let seconds = matches!(value, Some(Value::Number(n)) if (n * 1440.0 - (n * 1440.0).round()).abs() > 1e-3);
+    if whole.contains('h') && (whole.contains("ss") || !seconds) {
+        return Some(whole);
+    }
+    Some(format!("{date} {}", if seconds { "hh:mm:ss" } else { "hh:mm" }))
 }
 
 /// Like [`input_to_cell`] for what a person types into a cell: a formula that can't be entered

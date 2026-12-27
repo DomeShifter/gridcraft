@@ -256,6 +256,14 @@ pub struct Workbook {
     /// separator back (a `;` file stays a `;` file). `None` = not read from CSV: CSV saves use `,`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub csv_delimiter: Option<u8>,
+    /// How this text file writes a date in a column that has none yet: the form of the region it was read with, not of
+    /// whoever types (the file would be read back with day and month swapped). `None` = not read from a text file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub csv_date: Option<String>,
+    /// The text file held more rows or columns than a sheet can: this is only a part of it, which is never written as
+    /// CSV or tab-separated text again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub csv_cut: bool,
     /// GridCraft macros (typed command lists, not VBA), in the order the macro list shows them.
     /// The JSON format keeps them as this field; xlsx keeps them in hidden defined names.
     #[serde(default, skip_serializing_if = "crate::macros::Macros::is_empty", skip_deserializing)]
@@ -376,6 +384,8 @@ impl Workbook {
             imports: crate::imports::Imports::default(),
             vba_project: None,
             csv_delimiter: None,
+            csv_date: None,
+            csv_cut: false,
             macros: crate::macros::Macros::default(),
             macros_read: vec![],
             macros_unread: Arc::default(),

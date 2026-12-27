@@ -26,13 +26,60 @@ pub struct InputLocale {
     pub number: Option<&'static str>,
 }
 
-static INPUT_LOCALE: std::sync::RwLock<Option<InputLocale>> = std::sync::RwLock::new(None);
+thread_local! {
+    // Per thread, as the separators below: a server holds one open file per thread, and one person's day and
+    // month order must not reach into another file while somebody types there.
+    static INPUT_LOCALE: std::cell::RefCell<InputLocale> = std::cell::RefCell::new(InputLocale::default());
+}
 
-/// Sets (or with `None` clears) the input locale. Format codes are kept for the program's life.
+/// Keeps a format code for the program's life, each code once: hosts set the locale again and again.
+fn kept(code: &str) -> &'static str {
+    static CODES: std::sync::Mutex<std::collections::BTreeSet<&'static str>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let mut codes = CODES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(known) = codes.get(code) {
+        return known;
+    }
+    let new: &'static str = Box::leak(code.to_string().into_boxed_str());
+    codes.insert(new);
+    new
+}
+
+/// Sets this thread's input locale. Format codes are kept for the program's life.
 pub fn set_input_locale(day_first: bool, date: Option<&str>, time: Option<&str>, datetime: Option<&str>, number: Option<&str>) {
-    let keep = |s: Option<&str>| s.filter(|s| !s.is_empty()).map(|s| &*Box::leak(s.to_string().into_boxed_str()));
-    if let Ok(mut l) = INPUT_LOCALE.write() {
-        *l = Some(InputLocale { day_first, date: keep(date), time: keep(time), datetime: keep(datetime), number: keep(number) });
+    let keep = |s: Option<&str>| s.filter(|s| !s.is_empty()).map(kept);
+    let new = InputLocale { day_first, date: keep(date), time: keep(time), datetime: keep(datetime), number: keep(number) };
+    INPUT_LOCALE.with(|l| *l.borrow_mut() = new);
+}
+
+/// This thread's locale and separators as they were; they come back when it is dropped, also after a panic.
+#[must_use = "the old locale comes back as soon as this is dropped"]
+pub struct LocaleScope {
+    locale: InputLocale,
+    separators: Option<(char, char)>,
+    /// It belongs to the thread it was made on.
+    _here: std::marker::PhantomData<*const ()>,
+}
+
+impl LocaleScope {
+    /// Whatever is set from here on ends with the scope.
+    pub fn enter() -> LocaleScope {
+        LocaleScope { locale: input_locale(), separators: number_separators(), _here: std::marker::PhantomData }
+    }
+
+    /// For reading and writing text files (CSV): what is written must not depend on whose settings happen to be in
+    /// force. Only the order of day and month stays; no formats of the host's, and `.` and `,` in numbers.
+    pub fn text_file() -> LocaleScope {
+        let scope = LocaleScope::enter();
+        set_input_locale(scope.locale.day_first, None, None, None, None);
+        set_number_separators('.', ',');
+        scope
+    }
+}
+
+impl Drop for LocaleScope {
+    fn drop(&mut self) {
+        INPUT_LOCALE.with(|l| *l.borrow_mut() = std::mem::take(&mut self.locale));
+        NUMBER_SEPARATORS.with(|s| s.set(self.separators));
     }
 }
 
@@ -65,8 +112,9 @@ pub fn localize_number_text(text: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-fn input_locale() -> InputLocale {
-    INPUT_LOCALE.read().ok().and_then(|l| l.clone()).unwrap_or_default()
+/// This thread's input locale, as [`set_input_locale`] set it.
+pub fn input_locale() -> InputLocale {
+    INPUT_LOCALE.with(|l| l.borrow().clone())
 }
 
 /// Interprets typed cell input (not formulas). Text that isn't a number, date, boolean or error
@@ -722,5 +770,36 @@ mod tests {
         for text in ["3/4/2026", "10:30", "1 1/2", "abc", "12abc", "", "  ", "TRUE", "#N/A", "((1))", "(-5)", "$(5)%", "(1/2)"] {
             assert_eq!(number_stored_as_text(text), None, "{text}");
         }
+    }
+
+    /// Card 668: what one open file sets stays on its own thread, and ends with its scope.
+    #[test]
+    fn the_input_locale_is_the_threads_own_and_comes_back() {
+        let day = || parse_input("3/4/2026", DateSystem::D1900).value;
+        let (march, april) = (day(), Value::Number(46115.0));
+        let scope = LocaleScope::enter();
+        set_input_locale(true, Some("dd/mm/yyyy"), None, None, None);
+        set_number_separators(',', '.');
+        assert_eq!(day(), april);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                assert_eq!(day(), march, "another thread keeps its own");
+                set_input_locale(false, Some("m/d/yyyy"), None, None, None);
+            });
+        });
+        assert_eq!(day(), april, "and changes nothing here");
+        {
+            let _file = LocaleScope::text_file();
+            let read = parse_input("3/4/2026", DateSystem::D1900);
+            assert_eq!((read.value, read.format, number_separators()), (april.clone(), Some("m/d/yyyy"), None));
+        }
+        assert_eq!(parse_input("3/4/2026", DateSystem::D1900).format, Some("dd/mm/yyyy"));
+        assert!(std::panic::catch_unwind(|| {
+            let _scope = LocaleScope::text_file();
+            panic!("halfway");
+        }).is_err());
+        assert_eq!(number_separators(), Some((',', '.')), "also after a panic");
+        drop(scope);
+        assert_eq!((day(), number_separators()), (march, None));
     }
 }
