@@ -169,10 +169,43 @@ fn filled(f: Formatted) -> String {
 /// The text of a value under a format code as a .csv or .tsv gets it, for reading and writing alike. As shown, with a
 /// point for the decimals; but General rounds a long number to what fits a cell, and a file has no such width.
 pub(crate) fn text_file_text(v: &Value, code: &str, sys: gridcraft_core::date::DateSystem) -> String {
+    if let Value::Number(n) = v
+        && let Some(text) = every_digit(*n, code)
+    {
+        return text;
+    }
     match v {
         Value::Number(n) if n.is_finite() && code.eq_ignore_ascii_case("General") => n.to_string(),
         _ => filled(format_value(v, &parsed(code), sys)),
     }
+}
+
+/// A number under a format of zeros alone (`0.000`, `0.0e+00`) that asks for more than the 15 digits a cell shows: with all
+/// of them, as the programs do that write `1.2345678901234567e-05`. Also the minus of a zero with decimals (`-0.0`).
+/// `None` for any other format or number.
+pub(crate) fn every_digit(n: f64, code: &str) -> Option<String> {
+    let (number, power) = code.split_once(['e', 'E']).map_or((code, None), |(number, p)| (number, Some(p)));
+    let decimals = number.strip_prefix("0.").map_or((number == "0").then_some(0), |d| d.bytes().all(|b| b == b'0').then_some(d.len()))?;
+    let minus_zero = n == 0.0 && n.is_sign_negative() && decimals > 0;
+    // How many digits it shows follows from its size; nearly every number stops here.
+    if !n.is_finite() || !minus_zero && power.is_none() && n.abs() < 10_f64.powi(15 - i32::try_from(decimals).ok()?) {
+        return None;
+    }
+    let Some(power) = power else {
+        return Some(format!("{n:.decimals$}"));
+    };
+    if decimals < 15 && !minus_zero {
+        return None;
+    }
+    let (sign, zeros) = power.split_at_checked(1)?;
+    if !zeros.bytes().all(|b| b == b'0') {
+        return None;
+    }
+    let text = format!("{n:.decimals$e}");
+    let (digits, power) = text.split_once('e')?;
+    let (minus, power) = power.strip_prefix('-').map_or((if sign == "+" { "+" } else { "" }, power), |p| ("-", p));
+    let e = if code.contains('E') { 'E' } else { 'e' };
+    Some(format!("{digits}{e}{minus}{power:0>width$}", width = zeros.len()))
 }
 
 /// Tab-separated text of a range, as the system clipboard gets it.

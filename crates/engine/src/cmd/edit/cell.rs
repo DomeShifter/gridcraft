@@ -87,7 +87,11 @@ pub(crate) fn input_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gri
     if wb.csv_date.is_some()
         && let Value::Number(n) = parsed.value
     {
-        match text_file_format(n, wb.styles.get(style).num_fmt.as_str(), wb.date_system) {
+        // Typed without a power over `1.5e-05`, or over a number with more digits than a cell shows: as it is typed.
+        let old = wb.styles.get(style).num_fmt.as_str();
+        let power = old.contains("e+") || old.contains("e-") || old.contains("E+") || old.contains("E-");
+        let other = power && !input.contains(['e', 'E']) || crate::display::every_digit(n, old).is_some();
+        match text_file_format(n, if other { "General" } else { old }, wb.date_system) {
             Some(code) if code != wb.styles.get(style).num_fmt.as_str() => {
                 style = wb.styles.derive(style, |s| s.num_fmt = gridcraft_model::NumFmt::new(&code))
             }

@@ -604,20 +604,39 @@ pub(crate) fn read_csv_rows(bytes: &[u8], opts: &CsvOptions, max_rows: u32) -> R
                 let (rule, digits) = date_columns.get(col).map_or((DateRule::NoDates, &no_digits), |(rule, seen)| (*rule, &seen.digits));
                 let (mut value, mut format) = read_field(&f, opts.date_system, rule, digits, region.day_first);
                 // The one rule, whatever stands there: written back it is the field's very text, or the field stays the
-                // text it is (also with an apostrophe in front, which typed input takes off).
+                // text it is (also with an apostrophe in front, which typed input takes off). But for a measurement: see
+                // `numbers::measured`.
                 if let Some(written) = opts.written_back {
-                    if matches!(value, Value::Number(_)) && !format.as_deref().is_some_and(is_date_code) {
-                        format = numbers::number_form(&f).map(String::from);
-                        if format.is_none() {
-                            value = Value::text(f.as_str());
+                    let number = match value {
+                        // Typed input drops the minus of `-0.0`.
+                        Value::Number(n) if !format.as_deref().is_some_and(is_date_code) => {
+                            Some(if n == 0.0 && f.starts_with('-') { -0.0 } else { n })
                         }
-                    }
-                    let same = match &value {
-                        Value::Text(text) => **text == *f,
-                        value => written(value, format.as_deref().unwrap_or("General"), opts.date_system) == f,
+                        _ => None,
                     };
+                    let gives = |value: &Value, code: &str| written(value, code, opts.date_system) == f;
+                    if let Some(n) = number {
+                        value = Value::Number(n);
+                        format = numbers::number_form(&f).map(String::from);
+                    }
+                    let mut same = match &value {
+                        Value::Text(text) => **text == *f,
+                        Value::Number(_) if format.is_none() => false,
+                        value => gives(value, format.as_deref().unwrap_or("General")),
+                    };
+                    if !same
+                        && format.as_deref() == Some("General")
+                        && let Some(code) = numbers::with_decimals(&f)
+                        && gives(&value, &code)
+                    {
+                        (format, same) = (Some(code), true);
+                    }
                     if !same {
-                        (value, format) = (Value::text(f.as_str()), None);
+                        (value, format) = match number.and_then(|n| Some((n, numbers::measured(&f, n)?))) {
+                            // Not the zero with a minus: written as `-0` it would be read as text.
+                            Some((n, form)) => (Value::Number(if n == 0.0 { 0.0 } else { n }), Some(form.into())),
+                            None => (Value::text(f.as_str()), None),
+                        };
                     }
                     format = format.filter(|code| code != "General");
                 }

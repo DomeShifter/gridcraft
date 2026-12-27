@@ -8,15 +8,16 @@ const MAX_DECIMALS: usize = 30;
 
 /// The number format that shows a number the way `text` writes it: `1.50` is `0.00`, `1,000` is `#,##0`, `($5.00)` is
 /// `"$"0.00;("$"0.00)`, `3 7/16` is `# ?/??`. A guess from the shape alone: the caller checks that it gives `text`.
-/// `None` for what isn't to be a number, whatever it would show: zeros in front, more than 15 digits, a plus sign, a
-/// zero with a minus.
+/// `None` for what isn't to be a number, whatever it would show: zeros in front, a whole number of more than 15 digits, a
+/// plus sign, a zero with a minus and no decimals, a power without a sign or decimals (`1e5` is a code or a name).
 pub(super) fn number_form(text: &str) -> Option<Cow<'static, str>> {
     let in_brackets = text.strip_prefix('(').and_then(|t| t.strip_suffix(')'));
     let body = in_brackets.unwrap_or_else(|| text.strip_prefix('-').unwrap_or(text));
     let negative = body.len() < text.len();
-    if negative && !body.bytes().any(|b| matches!(b, b'1'..=b'9')) {
+    if negative && (in_brackets.is_some() || !body.contains('.')) && !body.bytes().any(|b| matches!(b, b'1'..=b'9')) {
         return None;
     }
+    let zero = !body.bytes().any(|b| matches!(b, b'1'..=b'9'));
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     let zero_in_front = |s: &str| s.len() > 1 && s.starts_with('0');
     if let Some((whole, part)) = body.split_once(' ') {
@@ -26,12 +27,12 @@ pub(super) fn number_form(text: &str) -> Option<Cow<'static, str>> {
     }
     let (dollar, body) = body.strip_prefix('$').map_or(("", body), |rest| ("\"$\"", rest));
     let (body, percent) = body.strip_suffix('%').map_or((body, ""), |rest| (rest, "%"));
-    let (body, power) = body.split_once('E').map_or((body, None), |(n, power)| (n, Some(power)));
+    let (body, power) = body.split_once(['e', 'E']).map_or((body, None), |(n, power)| (n, Some((&body[n.len()..=n.len()], power))));
     let (whole, decimals) = body.split_once('.').map_or((body, None), |(whole, d)| (whole, Some(d)));
     let grouped = whole.contains(',');
     if !whole.bytes().all(|b| b.is_ascii_digit() || b == b',')
         || zero_in_front(whole)
-        || whole.bytes().filter(u8::is_ascii_digit).count() > MAX_DIGITS
+        || whole.bytes().filter(u8::is_ascii_digit).count() > MAX_DIGITS && (decimals.is_none() || grouped)
         || decimals.is_some_and(|d| !digits(d) || d.len() > MAX_DECIMALS)
         || whole.is_empty() && decimals.is_none()
     {
@@ -39,13 +40,20 @@ pub(super) fn number_form(text: &str) -> Option<Cow<'static, str>> {
     }
     let power = match power {
         None => String::new(),
-        Some(p) => {
-            let p = p.strip_prefix(['+', '-']).filter(|p| digits(p) && p.len() <= 3)?;
-            format!("E+{}", "0".repeat(p.len()))
+        Some((e, p)) => {
+            let (sign, p) = match p.strip_prefix(['+', '-']) {
+                Some(rest) => ('+', rest),
+                None if decimals.is_some() => ('-', p),
+                None => return None,
+            };
+            if !digits(p) || p.len() > 3 {
+                return None;
+            }
+            format!("{e}{sign}{}", "0".repeat(p.len()))
         }
     };
     let plain = dollar.is_empty() && percent.is_empty() && power.is_empty() && in_brackets.is_none() && !grouped && !whole.is_empty();
-    if plain && decimals.is_none_or(|d| !d.ends_with('0')) {
+    if plain && decimals.is_none_or(|d| !d.ends_with('0')) && !(negative && zero) {
         return Some(Cow::Borrowed("General"));
     }
     let whole = if grouped {
@@ -58,4 +66,35 @@ pub(super) fn number_form(text: &str) -> Option<Cow<'static, str>> {
     let decimals = decimals.map_or(String::new(), |d| format!(".{}", "0".repeat(d.len())));
     let one = format!("{dollar}{whole}{decimals}{power}{percent}");
     Some(if in_brackets.is_some() { format!("{one};({one})") } else { one }.into())
+}
+
+/// The format with as many decimals as `text` has, for a plain number with more digits than it needs (`0.10000000000000001`).
+pub(super) fn with_decimals(text: &str) -> Option<String> {
+    let (_, decimals) = text.split_once('.')?;
+    (decimals.len() <= MAX_DECIMALS).then(|| format!("0.{}", "0".repeat(decimals.len())))
+}
+
+/// The format of a measurement that no format writes back digit for digit, or `None` when `text` isn't clearly one: then
+/// it stays text. A sum leaves out text without a word, so a number with decimals or a signed power stays the number it
+/// is, and only its form changes: General, which has every digit the number holds (`12.5e-05` is `0.000125`).
+pub(super) fn measured(text: &str, n: f64) -> Option<Cow<'static, str>> {
+    let body = text.strip_prefix('-').unwrap_or(text);
+    let (body, percent) = body.strip_suffix('%').map_or((body, false), |rest| (rest, true));
+    let (number, power) = body.split_once(['e', 'E']).map_or((body, None), |(n, p)| (n, Some(p)));
+    let (whole, decimals) = number.split_once('.').map_or((number, None), |(whole, d)| (whole, Some(d)));
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let signed = power.is_some_and(|p| p.starts_with(['+', '-']));
+    let clear = n.is_finite()
+        && (digits(whole) || whole.is_empty() && decimals.is_some())
+        && (whole.len() < 2 || !whole.starts_with('0'))
+        && decimals.is_none_or(digits)
+        && power.is_none_or(|p| digits(p.strip_prefix(['+', '-']).unwrap_or(p)))
+        && (decimals.is_some() || signed)
+        // Too small for a number: a zero would be another value.
+        && (n != 0.0 || !number.bytes().any(|b| matches!(b, b'1'..=b'9')));
+    if !clear {
+        return None;
+    }
+    let shown = decimals.map_or(0, str::len).min(MAX_DECIMALS);
+    Some(if percent && power.is_none() { format!("0.{}%", "0".repeat(shown)).into() } else { Cow::Borrowed("General") })
 }

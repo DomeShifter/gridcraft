@@ -46,6 +46,26 @@ fn seeded(mut seed: u64) -> impl FnMut(usize) -> usize {
     }
 }
 
+/// A number as Python's csv writes it (`repr`): the shortest text that reads back, with a power below 0.0001 and from 1e16.
+fn repr(n: f64) -> String {
+    let power = if n == 0.0 { 0 } else { n.abs().log10().floor() as i32 };
+    if (-4..16).contains(&power) { format!("{n:?}") } else { power_of_two_digits(&format!("{n:e}")) }
+}
+
+/// `1.5e-5` as `1.5e-05`, the way C, Python and R write it.
+fn power_of_two_digits(text: &str) -> String {
+    let (digits, power) = text.split_once('e').unwrap();
+    let power: i32 = power.parse().unwrap();
+    format!("{digits}e{}{:02}", if power < 0 { '-' } else { '+' }, power.abs())
+}
+
+/// A measured number of any size.
+fn measurement(next: &mut impl FnMut(usize) -> usize) -> f64 {
+    let n = (next(1 << 30) as f64 + next(1 << 30) as f64 / f64::from(1 << 30)) / f64::from(1 << 30);
+    let n = n * 10_f64.powi(next(24) as i32 - 12);
+    if next(3) == 0 { -n } else { n }
+}
+
 /// A made-up field of `kind`; `odd`: with something around or in it that hardly anybody writes.
 fn any_field(kind: usize, odd: bool, next: &mut impl FnMut(usize) -> usize) -> String {
     let number = |n: usize, next: &mut dyn FnMut(usize) -> usize| (0..n).map(|_| char::from(b'0' + next(10) as u8)).collect::<String>();
@@ -73,8 +93,18 @@ fn any_field(kind: usize, odd: bool, next: &mut impl FnMut(usize) -> usize) -> S
             number(n, next)
         }
         8 => {
-            let n = 1 + next(20);
+            let n = 1 + next(12);
             format!("{}.{}", next(1000), number(n, next))
+        }
+        // As programs write what they measured or worked out.
+        17 => {
+            let n = measurement(next);
+            match next(6) {
+                0 => format!("{n:.17}"),
+                1 => power_of_two_digits(&format!("{n:.18e}")),
+                2 => power_of_two_digits(&format!("{n:.6e}")).replace('e', "E"),
+                _ => repr(n),
+            }
         }
         9 => format!("{}{}/{}", ["", "0 ", "3 ", "31 ", "-2 "][next(5)], 1 + next(20), [2, 4, 8, 16, 32, 64, 7, 100, 2026][next(9)]),
         10 => ["TRUE", "FALSE", "true", "False", "yes"][next(5)].into(),
@@ -140,13 +170,13 @@ fn whatever_stands_in_a_file_stays_the_same() {
     let (mut plain, mut numbers) = (0, 0);
     for round in 0..90 {
         let rows = if round % 10 == 0 { 230 + next(100) } else { 1 + next(40) };
-        let kinds: Vec<usize> = (0..COLS).map(|_| next(18)).collect();
+        let kinds: Vec<usize> = (0..COLS).map(|_| next(19)).collect();
         let table: Vec<Vec<(usize, String)>> = (0..rows)
             .map(|_| {
                 kinds
                     .iter()
                     .map(|&own| {
-                        let kind = if next(10) == 0 { next(18) } else { own };
+                        let kind = if next(10) == 0 { next(19) } else { own };
                         let odd = next(8) == 0;
                         (if odd { 99 } else { kind }, any_field(kind, odd, &mut next))
                     })
@@ -172,8 +202,8 @@ fn whatever_stands_in_a_file_stays_the_same() {
             check("saved", &write(name, &wb), &text);
             for (row, line) in table.iter().enumerate() {
                 for (col, (kind, f)) in line.iter().enumerate() {
-                    // Whole numbers, decimals, thousands, percentages: what people calculate with.
-                    if matches!(kind, 0..=3 | 5) {
+                    // Whole numbers, decimals, thousands, percentages, measurements: what people calculate with.
+                    if matches!(kind, 0..=3 | 5 | 8 | 17) {
                         plain += 1;
                         numbers += usize::from(matches!(value(&wb, row as u32 + 1, col as u32), Value::Number(_)));
                         assert!(!f.is_empty());
@@ -191,7 +221,7 @@ fn whatever_stands_in_a_file_stays_the_same() {
         changed.len(),
         changed.iter().step_by(changed.len() / 12 + 1).cloned().collect::<Vec<_>>().join("\n")
     );
-    assert_eq!(numbers, plain, "plain numbers, money and percentages are still numbers");
+    assert_eq!(numbers, plain, "plain numbers, percentages and measurements are still numbers");
 }
 
 /// What can still be calculated with, and what is only text now.
@@ -219,10 +249,22 @@ fn a_field_is_a_number_when_its_text_can_be_written_back() {
         ("123456789012345", 123_456_789_012_345.0),
         ("0.30000000000000004", 0.1 + 0.2),
         ("1234.5", 1234.5),
+        ("12.345678901234567", 12.345678901234567),
+        ("0.10000000000000001", 0.1),
+        ("1.000000000000000056e-01", 0.1),
+        ("1.5e-05", 1.5e-5),
+        ("2.3E-7", 2.3e-7),
+        ("1e-5", 1e-5),
+        ("1.5e+05", 1.5e5),
+        ("1.5e5", 1.5e5),
+        ("-6.02e+23", -6.02e23),
+        ("2.2250738585072014e-308", f64::MIN_POSITIVE),
+        ("-0.0", 0.0),
+        ("1234567890123456.8", 1234567890123456.8),
     ] {
         let wb = read("t.csv", &format!("a\r\n\"{field}\"\r\n"));
         assert_eq!(value(&wb, 1, 0), Value::Number(want), "{field}");
-        assert_eq!(value(&read("t.csv", &write("t.csv", &wb)), 1, 0), Value::Number(want), "{field} read again");
+        assert_eq!(write("t.csv", &wb).replace('"', ""), format!("a\r\n{field}\r\n"), "{field}");
     }
     for field in [
         "007",
@@ -234,7 +276,6 @@ fn a_field_is_a_number_when_its_text_can_be_written_back() {
         "1E5",
         "5.",
         "-0",
-        "-0.00",
         "1234567890123456",
         "4111111111111111",
         "31 5/2026",
@@ -246,7 +287,9 @@ fn a_field_is_a_number_when_its_text_can_be_written_back() {
         "=1+1",
         "\u{a3}5.00",
         "1.234,56",
-        "0.12345678901234567890",
+        "2E10",
+        "12345678901234567890",
+        "1.5e-400",
     ] {
         assert_eq!(value(&read("t.csv", &format!("a\r\n\"{field}\"\r\n")), 1, 0), Value::text(field), "{field}");
     }
@@ -275,6 +318,73 @@ fn a_changed_field_keeps_its_own_digits_and_leaves_its_neighbours() {
         assert_eq!(typed(file, &[(cell, input)]), file.replacen(old, new, 1), "{input} in {cell}");
     }
     assert_eq!(typed(file, &[("A1", "10:30:15.250")]), file.replacen('a', "10:30:15.250", 1));
+}
+
+/// A sum leaves out text without a word, so what was measured has to be a number, in whatever form a program writes it.
+#[test]
+fn a_column_of_measurements_adds_up_and_goes_back_as_it_was() {
+    let _r = region(REGIONS[0]);
+    let mut next = seeded(0x5e11);
+    let mut numbers: Vec<f64> = (0..200).map(|_| measurement(&mut next)).collect();
+    numbers.extend([0.1 + 0.2, 12.345678901234567, 1.5e-5, 2.3e-7, -4.0e-5, 1e-5, 1.5e16, 0.0, -0.0]);
+    let lines: Vec<String> = numbers.iter().enumerate().map(|(i, n)| format!("{i},{}", repr(*n))).collect();
+    let file = format!("Nr,Value\r\n{}\r\n", lines.join("\r\n"));
+    let mut s = Session::new();
+    s.execute("file.open", json!({"name": "t.csv", "base64": base64_encode(file.as_bytes())})).unwrap();
+    s.execute("cell.set", json!({"cell": "A1", "input": "Number"})).unwrap();
+    assert_eq!(write("t.csv", &s.active().unwrap().wb), file.replacen("Nr", "Number", 1));
+    for (cell, formula) in [("D1", "=SUM(B2:B210)"), ("D2", "=COUNT(B2:B210)")] {
+        s.execute("cell.set", json!({"cell": cell, "input": formula})).unwrap();
+    }
+    let (Value::Number(sum), count) = (value(&s.active().unwrap().wb, 0, 3), value(&s.active().unwrap().wb, 1, 3)) else { panic!("no sum") };
+    let want: f64 = numbers.iter().sum();
+    assert!((sum - want).abs() <= want.abs() * 1e-12, "{sum} for {want}");
+    assert_eq!(count, Value::Number(209.0));
+    // Why it matters: text in a column is left out.
+    let mut s = Session::new();
+    s.execute("file.open", json!({"name": "t.csv", "base64": base64_encode(b"2.5\r\n1e5\r\n007\r\n")})).unwrap();
+    s.execute("cell.set", json!({"cell": "B1", "input": "=SUM(A1:A3)"})).unwrap();
+    assert_eq!(value(&s.active().unwrap().wb, 0, 1), Value::Number(2.5));
+}
+
+/// More digits than a number holds, or a form no format gives: the number counts, and is written with all it has. Once.
+#[test]
+fn a_measurement_in_a_form_of_its_own_stays_a_number() {
+    let _r = region(REGIONS[0]);
+    for (field, want, back) in [
+        ("0.1234567890123456789", 0.12345678901234568, "0.12345678901234568"),
+        ("0.12345678901234567890123456789012345", 0.12345678901234568, "0.12345678901234568"),
+        ("12.5e-05", 0.000125, "0.000125"),
+        ("1.23456789012345678912e-05", 1.2345678901234568e-5, "0.000012345678901234568"),
+        ("12.345678901234567%", 12.345678901234567 / 100.0, "12.345678901234600%"),
+    ] {
+        let wb = read("t.csv", &format!("a\r\n{field}\r\n"));
+        assert_eq!(value(&wb, 1, 0), Value::Number(want), "{field}");
+        let once = write("t.csv", &wb);
+        assert_eq!(once, format!("a\r\n{back}\r\n"), "{field}");
+        assert_eq!(write("t.csv", &read("t.csv", &once)), once, "{field} the second time");
+    }
+}
+
+/// What a person types is what the cell shows and what the file gets, whatever format the old field left.
+#[test]
+fn a_typed_number_is_not_shown_in_the_old_fields_form() {
+    for (old, input, shown, saved) in [
+        ("1.50", "2.345", "2.345", "2.345"),
+        ("1.50", "3", "3.00", "3.00"),
+        ("1.5e-05", "2.345", "2.345", "2.345"),
+        ("1.5e-05", "2.5e-7", "2.5e-07", "2.5e-07"),
+        ("0.10000000000000001", "2.345", "2.345", "2.345"),
+        ("1.000000000000000056e-01", "7", "7", "7"),
+        ("0.30000000000000004", "2.345", "2.345", "2.345"),
+    ] {
+        let mut s = Session::new();
+        s.execute("file.open", json!({"name": "t.csv", "base64": base64_encode(format!("a\r\n{old}\r\n").as_bytes())})).unwrap();
+        s.execute("cell.set", json!({"cell": "A2", "input": input})).unwrap();
+        let wb = &s.active().unwrap().wb;
+        assert_eq!(crate::display::cell_text(wb, wb.sheet(0).unwrap(), CellRef::new(1, 0)), shown, "{input} over {old}, shown");
+        assert_eq!(write("t.csv", wb), format!("a\r\n{saved}\r\n"), "{input} over {old}, saved");
+    }
 }
 
 /// What the bytes of a file that nobody changed don't keep: said in the change, not repaired here. Fields are never lost.
@@ -323,14 +433,20 @@ fn time_of_a_hundred_thousand_rows_of_numbers() {
         let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
         status.lines().find_map(|l| l.strip_prefix("VmRSS:")).and_then(|l| l.trim().trim_end_matches(" kB").parse::<usize>().ok()).unwrap_or(0) / 1024
     };
-    let before = resident();
-    let mut held = vec![];
-    for _ in 0..3 {
-        let t = std::time::Instant::now();
-        held.push(read("t.csv", &text));
-        let opened = t.elapsed();
-        let t = std::time::Instant::now();
-        let bytes = write("t.csv", &held[0]).len();
-        println!("TIME numbers: open {opened:?}, save {:?} ({bytes} bytes), {} MB for {} open", t.elapsed(), resident() - before, held.len());
+    let mut next = seeded(0x71e);
+    let measured: String = std::iter::once("a,b,c,d,e,f,g\r\n".to_string())
+        .chain((0..100_000).map(|_| format!("{}\r\n", (0..7).map(|_| repr(measurement(&mut next))).collect::<Vec<_>>().join(","))))
+        .collect();
+    for (what, text) in [("numbers", text), ("measurements", measured)] {
+        let before = resident();
+        let mut held = vec![];
+        for _ in 0..3 {
+            let t = std::time::Instant::now();
+            held.push(read("t.csv", &text));
+            let opened = t.elapsed();
+            let t = std::time::Instant::now();
+            let bytes = write("t.csv", &held[0]).len();
+            println!("TIME {what}: open {opened:?}, save {:?} ({bytes} bytes), {} MB for {} open", t.elapsed(), resident() - before, held.len());
+        }
     }
 }
