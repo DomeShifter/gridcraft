@@ -110,7 +110,7 @@ pub(super) fn insert_function(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dia
     ok_cancel(ui, confirm, &mut open);
     // The function counts as recently used once the formula is entered (the engine notes it).
     if *confirm && let Some(f) = hits.get(d.list_index) {
-        if app.function_in_open_formula(&f.name, false) {
+        if app.function_in_open_formula(&f.name) {
             return;
         }
         let n = app

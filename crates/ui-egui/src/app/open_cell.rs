@@ -183,7 +183,7 @@ impl SheetApp {
                     // The list of functions opens over the cell.
                     None => return self.ready_for_function().err().map(Err),
                 };
-                if self.function_in_open_formula(&name, sum) {
+                if self.function_in_open_formula(&name) {
                     return Some(Ok(Json::Null));
                 }
                 return self.ready_for_function().err().map(Err);
@@ -236,9 +236,9 @@ impl SheetApp {
         }
     }
 
-    /// The function goes into the open formula at the caret, with the caret between its brackets.
-    /// `false` when no formula is open.
-    pub(crate) fn function_in_open_formula(&mut self, name: &str, closed: bool) -> bool {
+    /// The function goes into the open formula at the caret, as from the list of functions: its cells are
+    /// typed or pointed at next, and Enter closes the bracket. `false` when no formula is open.
+    pub(crate) fn function_in_open_formula(&mut self, name: &str) -> bool {
         let Some(ed) = self.editor.as_ref().filter(|ed| ed.is_formula()) else { return false };
         let name = self
             .session
@@ -246,11 +246,7 @@ impl SheetApp {
             .map(|d| formula_locale::completion_name(name, ed.locale, &d.wb, ed.sheet).to_string())
             .unwrap_or_else(|| name.to_string());
         let Some(ed) = self.editor.as_mut() else { return false };
-        ed.insert_at_caret(&format!("{name}({}", if closed { ")" } else { "" }));
-        if closed {
-            ed.caret -= 1;
-            ed.anchor = ed.caret;
-        }
+        ed.insert_at_caret(&format!("{name}("));
         self.session.mode = if ed.can_point() { gridcraft_engine::Mode::Point } else { gridcraft_engine::Mode::Edit };
         true
     }

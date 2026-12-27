@@ -157,7 +157,7 @@ fn the_undo_of_a_cell_does_not_bring_back_the_cell_before() {
 fn sum_goes_into_an_open_formula_and_never_over_text() {
     let mut h = typing("=1+");
     h.state_mut().run("formulas.autoSum", json!({})).unwrap();
-    assert_eq!(open(&h).as_deref(), Some("=1+SUM()"));
+    assert_eq!(open(&h).as_deref(), Some("=1+SUM("));
 
     let mut h = typing("Plums");
     assert!(h.state_mut().run("formulas.autoSum", json!({})).is_err());
