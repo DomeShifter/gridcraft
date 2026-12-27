@@ -629,9 +629,9 @@ pub(crate) fn read_csv_rows(bytes: &[u8], opts: &CsvOptions, max_rows: u32) -> R
     }
     if more_rows || more_columns {
         wb.csv_cut = true;
-        report.warn(format!(
-            "this file has more than a sheet can hold ({max_rows} rows, {MAX_COLS} columns): only the first part is shown, and it opens to read only so that the rest stays in the file"
-        ));
+        report.warn(
+            "This file has more rows or columns than a sheet can hold. Only the first part is shown, and it opens to read only, so that the rest stays in the file.",
+        );
     }
     wb.styles = styles;
     wb.sheets = vec![Arc::new(sheet)];
