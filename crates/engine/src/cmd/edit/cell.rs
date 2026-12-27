@@ -282,7 +282,7 @@ fn text_file_format(n: f64, code: &str, sys: gridcraft_core::DateSystem) -> Opti
         }
         return (!has_part_of(1.0) || !own.contains("ss")).then_some(own);
     }
-    // Whether it is read back as another number; a format that doesn't show a number at all is somebody's own.
+    // Whether it is read back as another number, in the 15 digits that a cell shows (0.1 + 0.2 is 0.30); a format that doesn't show a number at all is somebody's own.
     let loses = |code: &str| {
         let shown = crate::display::text_file_text(&Value::Number(n), code, sys);
         // Text in the file: a fraction shorter than its format, which has spaces in and around it, and a whole number of
@@ -290,7 +290,7 @@ fn text_file_format(n: f64, code: &str, sys: gridcraft_core::DateSystem) -> Opti
         let whole = shown.split('.').next().unwrap_or_default().bytes().filter(u8::is_ascii_digit).count();
         code.contains('/') && (shown.trim() != shown || shown.contains("  "))
             || whole > 15 && !shown.contains(['e', 'E']) && (shown.contains(',') || !shown.contains('.') || shown.ends_with('.'))
-            || matches!(gridcraft_core::parse::parse_input(&shown, sys).value, Value::Number(m) if (m - n).abs() > n.abs() * 1e-14)
+            || matches!(gridcraft_core::parse::parse_input(&shown, sys).value, Value::Number(m) if format!("{m:.14e}") != format!("{n:.14e}"))
     };
     if code == "General" {
         return Some(gridcraft_xlsx::plain_form(n).into());

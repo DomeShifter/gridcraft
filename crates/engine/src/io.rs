@@ -511,6 +511,12 @@ pub fn save_bytes(wb: &Workbook, path: &str) -> Result<Vec<u8>> {
     save_bytes_as(wb, path, kind)
 }
 
+/// `wb` read from a text file, for a sheet or format that goes to another workbook: without how that file writes its
+/// numbers. `None` when it holds nothing of that.
+pub fn without_text_file_forms(wb: &Workbook) -> Option<Workbook> {
+    crate::cmd::edit::without_text_file_forms(wb)
+}
+
 /// Encodes a workbook as `kind`, whatever `path`'s extension says.
 pub fn save_bytes_as(wb: &Workbook, path: &str, kind: FileKind) -> Result<Vec<u8>> {
     let sheet = wb.active_sheet();

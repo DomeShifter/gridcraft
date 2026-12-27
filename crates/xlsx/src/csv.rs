@@ -645,7 +645,9 @@ pub(crate) fn read_csv_rows(bytes: &[u8], opts: &CsvOptions, max_rows: u32) -> R
                             // Typed input drops the minus of `-0.0`.
                             let n = if n == 0.0 && f.trim_start().starts_with('-') { -0.0 } else { n };
                             (value, format) = match number_field(&f, n, opts.date_system, written) {
-                                Some((n, own, Some(code))) if fmt_cache.contains_key(&code) || remembered < numbers::MAX_REMEMBERED => {
+                                Some((n, own, Some(code)))
+                                    if own == code || fmt_cache.contains_key(&code) || remembered < numbers::MAX_REMEMBERED =>
+                                {
                                     remembered += usize::from(!fmt_cache.contains_key(&code) && own != code);
                                     (Value::Number(n), Some(code))
                                 }

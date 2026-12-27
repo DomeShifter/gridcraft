@@ -83,6 +83,10 @@ fn encode(clip: &Clipboard) -> Option<String> {
     wb.sheets = sheets;
     wb.names = clip.wb.names.clone();
     wb.styles = clip.wb.styles.clone();
+    if clip.wb.csv_date.is_some() {
+        // How a text file writes a number stays in that file.
+        wb.styles.change_number_formats(gridcraft_xlsx::text_file_own);
+    }
     wb.theme = clip.wb.theme.clone();
     wb.date_system = clip.wb.date_system;
     let payload = Payload { v: VERSION, text: clip.text.clone(), sheet: clip.sheet, range: r, wb, spill };

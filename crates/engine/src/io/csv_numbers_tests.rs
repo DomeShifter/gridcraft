@@ -801,17 +801,58 @@ fn a_remembered_spelling_is_only_that_numbers_own() {
     }
 }
 
+/// The ways a format gets into another workbook without a file: the clipboard of another window, and the format painter.
+#[test]
+fn a_remembered_spelling_does_not_leave_with_a_copy_or_a_painted_format() {
+    for old in ["- 5", "12.5e-05", "\t1.5", " 3.5"] {
+        let file = format!("a\r\n{old}\r\n");
+        let mut s = opened(&file);
+        let copy = s.execute("edit.copy", json!({"range": "A2", "html": true})).unwrap();
+        let mut other = Session::new();
+        other.execute("file.new", json!({})).unwrap();
+        other.execute("edit.paste", json!({"at": "A1", "text": copy["text"], "html": copy["html"]})).unwrap();
+        assert!(close(&value(&other.active().unwrap().wb, 0, 0), &value(&read("t.csv", &file), 1, 0)), "{old:?}");
+
+        for range in ["A1", "A:A", "1:1"] {
+            s = opened(&file);
+            let from = if range == "A1" { "A2" } else if range == "A:A" { "A:A" } else { "2:2" };
+            s.execute("selection.set", json!({"range": from})).unwrap();
+            s.execute("edit.formatPainter", json!({"sticky": true})).unwrap();
+            s.execute("file.new", json!({})).unwrap();
+            for cell in ["A1", "A2"] {
+                s.execute("cell.set", json!({"cell": cell, "input": "hello"})).unwrap();
+            }
+            s.execute("edit.formatPainter", json!({"apply": range})).unwrap();
+            for wb in [&s.active().unwrap().wb, &other.active().unwrap().wb] {
+                for (_, style) in wb.styles.iter() {
+                    assert_eq!(gridcraft_xlsx::text_file_own(style.num_fmt.as_str()), None, "{old:?} {range}");
+                }
+            }
+        }
+    }
+}
+
+/// The 15 digits that a cell shows decide, not a share of the number; the noise of a sum is not a digit.
+#[test]
+fn a_big_price_keeps_its_last_digit() {
+    for (input, want) in [("555555555555.555", "555555555555.555"), ("2.5", "2.50"), ("0.30000000000000004", "0.30")] {
+        assert_eq!(typed("a\r\n1.00\r\n", &[("A2", input)]), format!("a\r\n{want}\r\n"));
+    }
+}
+
 /// Every remembered text takes a style, so there is an end to it: after that the number stays, and the person is told.
 #[test]
 fn a_file_full_of_odd_spellings_keeps_every_value() {
-    let lines: Vec<String> = (0..4100).map(|i| format!("- {i}.25")).collect();
+    let mut lines: Vec<String> = (0..4100).map(|i| format!("- {i}.25")).collect();
+    // Ordinary numbers are not among those that are told of.
+    lines.extend(["42", "1.50", "-0.0", "-4099.25"].map(String::from));
     let file = format!("a\r\n{}\r\n", lines.join("\r\n"));
     let (wb, warnings) = open_bytes("t.csv", file.as_bytes()).unwrap();
     assert!((0..4100).all(|i| value(&wb, i + 1, 0) == Value::Number(-f64::from(i) - 0.25)));
     assert!(warnings.iter().any(|w| w.starts_with("100 numbers")), "{warnings:?}");
     let back = write("t.csv", &wb);
     assert_eq!(back.lines().zip(file.lines()).filter(|(a, b)| a != b).count(), 100);
-    assert!(back.ends_with("\r\n-4099.25\r\n"));
+    assert!(back.ends_with("\r\n-4099.25\r\n42\r\n1.50\r\n-0.0\r\n-4099.25\r\n"), "{:?}", &back[back.len() - 60..]);
 }
 
 /// More digits than a number holds: an account number, as when the file has it.
