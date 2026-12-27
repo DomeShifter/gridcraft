@@ -346,6 +346,9 @@ pub struct SheetApp {
     /// with the pass they came in: the next pass puts them ahead of its own input, so the editor
     /// gets them instead of the grid dropping them (fast typing lost letters, StarSheets card 132).
     pub(crate) typed_ahead: (u64, Vec<egui::Event>),
+    /// A draft put aside while the host asks whether this cell may be changed: see
+    /// [`SheetApp::hold_editor`]. Its cell can move meanwhile, as an open one's can.
+    pub held_editor: Option<editor::EditState>,
     /// Keys and pastes a command gives the open cell's box (Undo, Redo and Paste of a menu).
     pub(crate) for_open_cell: Vec<egui::Event>,
     /// Where Paste was chosen, while the system clipboard's answer is awaited.

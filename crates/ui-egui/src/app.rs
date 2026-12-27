@@ -47,6 +47,7 @@ impl SheetApp {
             printing: Default::default(),
             print_feedback_seen: None,
             typed_ahead: Default::default(),
+            held_editor: None,
             for_open_cell: Vec::new(),
             paste_asked: None,
             synthetic: Default::default(),

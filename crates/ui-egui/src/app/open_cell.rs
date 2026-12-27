@@ -282,6 +282,32 @@ impl SheetApp {
         }
     }
 
+    /// Puts the open cell's draft aside, with what was typed ahead for it, while the host asks
+    /// whether the cell may be changed. Nothing is entered or lost: it goes on with
+    /// [`resume_editor`](Self::resume_editor), or ends by clearing `held_editor`.
+    pub fn hold_editor(&mut self) {
+        let Some(ed) = self.editor.take() else { return };
+        self.session.mode = gridcraft_engine::Mode::Ready;
+        self.held_editor = Some(ed);
+        let ahead = std::mem::take(&mut self.typed_ahead.1);
+        self.type_in_held(&ahead);
+    }
+
+    /// Letters, pastes and Backspaces typed while the draft is put aside, in their order.
+    pub fn type_in_held(&mut self, events: &[egui::Event]) {
+        let Some(ed) = self.held_editor.as_mut() else { return };
+        events.iter().filter(|e| is_letter(e)).for_each(|e| type_letter(ed, e));
+    }
+
+    /// The draft that was put aside is open again, with the caret where typing left it.
+    pub fn resume_editor(&mut self) {
+        let Some(mut ed) = self.held_editor.take() else { return };
+        self.for_open_cell.clear();
+        (ed.request_focus, ed.sync_caret, ed.new_box) = (true, true, true);
+        self.session.mode = if ed.enter_mode { gridcraft_engine::Mode::Enter } else { gridcraft_engine::Mode::Edit };
+        self.editor = Some(ed);
+    }
+
     fn paste_place(&self) -> Option<PastePlace> {
         let d = self.session.active()?;
         Some(PastePlace {
@@ -337,6 +363,26 @@ pub(crate) fn take_back(ui: &egui::Ui, events: &[egui::Event]) {
     });
 }
 
+/// What changes the text of a box by itself: letters, a paste, a plain Backspace.
+fn is_letter(e: &egui::Event) -> bool {
+    matches!(e, egui::Event::Text(_) | egui::Event::Paste(_))
+        || matches!(e, egui::Event::Key { key: egui::Key::Backspace, pressed: true, modifiers, .. } if modifiers.is_none())
+}
+
+/// Types one [`is_letter`] event into a draft that isn't drawn.
+fn type_letter(ed: &mut crate::editor::EditState, e: &egui::Event) {
+    match e {
+        egui::Event::Text(t) | egui::Event::Paste(t) => ed.insert_at_caret(t),
+        _ => {
+            if ed.caret == ed.anchor || ed.sync_caret {
+                ed.anchor = ed.caret.saturating_sub(1);
+            }
+            ed.sync_caret = false;
+            ed.insert_at_caret("");
+        }
+    }
+}
+
 /// Letters typed in the same frame as a press outside the box, before it: the box loses the focus
 /// to the press before it reads them, so they go in here (a fast typist's last letters were lost).
 pub(crate) fn letters_before_press(app: &mut SheetApp, ui: &egui::Ui, id: egui::Id) {
@@ -351,28 +397,15 @@ pub(crate) fn letters_before_press(app: &mut SheetApp, ui: &egui::Ui, id: egui::
         return;
     };
     let before: Vec<egui::Event> = ui.ctx().input_mut(|i| {
-        let (letters, rest) = i.events.drain(..press).partition(|e| {
-            matches!(e, egui::Event::Text(_) | egui::Event::Paste(_))
-                || matches!(e, egui::Event::Key { key: egui::Key::Backspace, pressed: true, modifiers, .. } if modifiers.is_none())
-        });
-        let rest: Vec<egui::Event> = rest;
+        let (letters, rest): (Vec<egui::Event>, Vec<egui::Event>) = i.events.drain(..press).partition(is_letter);
         i.events.splice(0..0, rest).for_each(drop);
         letters
     });
     if before.is_empty() {
         return;
     }
-    for e in before {
-        match e {
-            egui::Event::Text(t) | egui::Event::Paste(t) => ed.insert_at_caret(&t),
-            _ => {
-                if ed.caret == ed.anchor || ed.sync_caret {
-                    ed.anchor = ed.caret.saturating_sub(1);
-                }
-                ed.sync_caret = false;
-                ed.insert_at_caret("");
-            }
-        }
+    for e in &before {
+        type_letter(ed, e);
     }
     // The press goes where it was made: the box doesn't take the focus back.
     ed.request_focus = false;
