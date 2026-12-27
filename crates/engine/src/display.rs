@@ -163,6 +163,13 @@ pub fn value_text_as(wb: &Workbook, v: &Value, code: &str) -> String {
     }
 }
 
+/// The text of a value under a format code that shows a date or a time; `None` for any other code. As a text file gets
+/// it ([`value_text_as`]): dates have no fill.
+pub(crate) fn date_text(v: &Value, code: &str, sys: gridcraft_core::date::DateSystem) -> Option<String> {
+    let f = parsed(code);
+    f.is_date().then(|| format_value(v, &f, sys).text)
+}
+
 /// Tab-separated text of a range, as the system clipboard gets it.
 pub fn range_text(wb: &Workbook, sheet: usize, r: RangeRef) -> String {
     let Some(sh) = wb.sheet(sheet) else { return String::new() };

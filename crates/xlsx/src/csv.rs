@@ -11,8 +11,8 @@ use gridcraft_model::{Cell, NumFmt, Sheet, StyleId, Workbook};
 use crate::{CsvOptions, IoError, ReadReport};
 
 mod dates;
-pub use dates::text_date_form;
 use dates::Digits;
+pub use dates::text_date_form;
 
 /// The largest CSV or tab-separated file written (bytes).
 pub const MAX_CSV_BYTES: usize = 512 << 20;
@@ -503,13 +503,13 @@ fn date_warnings(columns: &[(DateRule, DateEvidence)], day_first: bool, report: 
     }
 }
 
-/// The rule for each column: from the first rows, and from the whole file when those leave a column open (no date
+/// The rule for each column: from the first rows, and from the whole file where those leave a column open (no date
 /// yet, or only dates that can be read both ways).
 fn date_columns(text: &str, delim: char, quote: char, sys: DateSystem) -> Vec<(DateRule, DateEvidence)> {
     let sample = sample_records(text, delim, quote);
     let first = infer_date_rules(&sample, sys);
     let open = |rule: DateRule| matches!(rule, DateRule::Ambiguous | DateRule::NoDates);
-    if sample.len() < DATE_SAMPLE_ROWS && text.len() <= DATE_SAMPLE_BYTES || !first.iter().any(|(rule, _)| open(*rule)) {
+    if sample.len() < DATE_SAMPLE_ROWS && text.len() <= DATE_SAMPLE_BYTES {
         return first;
     }
     let mut rest = Evidence { sys, columns: vec![] };
@@ -596,7 +596,19 @@ pub(crate) fn read_csv_rows(bytes: &[u8], opts: &CsvOptions, max_rows: u32) -> R
             used = Some((r0, c0, row, c1));
             let cell = if opts.parse_values {
                 let (rule, digits) = date_columns.get(col).map_or((DateRule::NoDates, &no_digits), |(rule, seen)| (*rule, &seen.digits));
-                let (value, format) = read_field(&f, opts.date_system, rule, digits, region.day_first);
+                let (mut value, mut format) = read_field(&f, opts.date_system, rule, digits, region.day_first);
+                // The one rule, whatever the form of a date: written back it is what stood there, or the field stays the
+                // text it is (also with an apostrophe in front, which typed input takes off).
+                if let Some(written) = opts.written_back {
+                    let same = match (&value, &format) {
+                        (Value::Text(text), _) => **text == *f,
+                        (_, Some(code)) => written(&value, code, opts.date_system).is_none_or(|text| text == f),
+                        _ => true,
+                    };
+                    if !same {
+                        (value, format) = (Value::text(f.as_str()), None);
+                    }
+                }
                 let style = match format {
                     Some(code) => match fmt_cache.get(&code) {
                         Some(id) => *id,

@@ -8,6 +8,7 @@ use gridcraft_model::{Sheet, Workbook};
 use crate::{EngineError, Result};
 
 mod sylk;
+mod text_widths;
 
 /// The function library's answers to what the XLSX and XLS readers and the XLSX writer need to know about functions
 /// (which names are built in, which parameters take a single value).
@@ -339,20 +340,27 @@ fn read_plain(name: &str, bytes: &[u8], csv_as_text: bool) -> Result<(Workbook, 
             Ok((wb, warnings))
         }
         Some(FileKind::Tsv) => {
-            let opts = gridcraft_xlsx::CsvOptions { delimiter: b'\t', parse_values: !csv_as_text, ..Default::default() };
+            let opts = gridcraft_xlsx::CsvOptions { delimiter: b'\t', ..text_file_options(csv_as_text) };
             let (mut wb, report) = gridcraft_xlsx::read_csv_with_report(bytes, &opts).map_err(|e| EngineError::Other(e.to_string()))?;
             // Tab is what makes it a .tsv/.txt; saved as .csv it gets the CSV default.
             wb.csv_delimiter = None;
+            text_widths::fit(&mut wb);
             rename_first_sheet(&mut wb, name);
             Ok((wb, report.warnings))
         }
         _ => {
-            let opts = gridcraft_xlsx::CsvOptions { delimiter: 0, parse_values: !csv_as_text, ..Default::default() };
+            let opts = gridcraft_xlsx::CsvOptions { delimiter: 0, ..text_file_options(csv_as_text) };
             let (mut wb, report) = gridcraft_xlsx::read_csv_with_report(bytes, &opts).map_err(|e| EngineError::Other(e.to_string()))?;
+            text_widths::fit(&mut wb);
             rename_first_sheet(&mut wb, name);
             Ok((wb, report.warnings))
         }
     }
+}
+
+/// How a .csv or .tsv is read: its dates only when [`csv`] writes them back letter for letter.
+fn text_file_options(as_text: bool) -> gridcraft_xlsx::CsvOptions {
+    gridcraft_xlsx::CsvOptions { parse_values: !as_text, written_back: Some(crate::display::date_text), ..Default::default() }
 }
 
 /// What to tell the user when one part of an XLSX package unpacks to more than the reader's
@@ -1170,3 +1178,5 @@ pub fn image_size(data: &[u8]) -> Option<(u32, u32)> {
 mod csv_dates_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod text_widths_tests;
