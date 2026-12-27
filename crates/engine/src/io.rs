@@ -358,9 +358,9 @@ fn read_plain(name: &str, bytes: &[u8], csv_as_text: bool) -> Result<(Workbook, 
     }
 }
 
-/// How a .csv or .tsv is read: its dates only when [`csv`] writes them back letter for letter.
+/// How a .csv or .tsv is read: numbers, dates and the rest only when [`csv`] writes them back letter for letter.
 fn text_file_options(as_text: bool) -> gridcraft_xlsx::CsvOptions {
-    gridcraft_xlsx::CsvOptions { parse_values: !as_text, written_back: Some(crate::display::date_text), ..Default::default() }
+    gridcraft_xlsx::CsvOptions { parse_values: !as_text, written_back: Some(crate::display::text_file_text), ..Default::default() }
 }
 
 /// What to tell the user when one part of an XLSX package unpacks to more than the reader's
@@ -579,16 +579,7 @@ fn csv(wb: &Workbook, sh: &Sheet, delimiter: u8) -> Result<Vec<u8>> {
         if let Some(text) = date_with_whole_year(wb, sh, c) {
             return text;
         }
-        // General's grid-width formatting rounds large identifiers to scientific notation.
-        // Delimited files have no column width, so preserve the whole numeric value instead.
-        if wb.styles.get(sh.style_id(c)).num_fmt.as_str().eq_ignore_ascii_case("General")
-            && let gridcraft_core::Value::Number(number) = sh.value(c)
-            && number.is_finite()
-        {
-            number.to_string()
-        } else {
-            crate::display::value_text(wb, sh, c)
-        }
+        crate::display::text_file_text(&sh.value(c), wb.styles.get(sh.style_id(c)).num_fmt.as_str(), wb.date_system)
     })
     .map_err(|e| EngineError::Other(e.to_string()))
 }
@@ -1176,6 +1167,8 @@ pub fn image_size(data: &[u8]) -> Option<(u32, u32)> {
 
 #[cfg(test)]
 mod csv_dates_tests;
+#[cfg(test)]
+mod csv_numbers_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

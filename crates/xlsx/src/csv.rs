@@ -11,6 +11,7 @@ use gridcraft_model::{Cell, NumFmt, Sheet, StyleId, Workbook};
 use crate::{CsvOptions, IoError, ReadReport};
 
 mod dates;
+mod numbers;
 use dates::Digits;
 pub use dates::text_date_form;
 
@@ -526,6 +527,11 @@ fn date_columns(text: &str, delim: char, quote: char, sys: DateSystem) -> Vec<(D
     columns
 }
 
+/// Whether a format given by typed input or by [`Digits`] shows a date or a time.
+fn is_date_code(code: &str) -> bool {
+    code.contains(['y', 'd', 'h', 'm', 's'])
+}
+
 /// Reads one field with the column's date rule; other values go through typed input. With it the number format that
 /// shows a date the way the field is written.
 fn read_field(field: &str, sys: DateSystem, rule: DateRule, digits: &Digits, day_first: bool) -> (Value, Option<String>) {
@@ -597,17 +603,23 @@ pub(crate) fn read_csv_rows(bytes: &[u8], opts: &CsvOptions, max_rows: u32) -> R
             let cell = if opts.parse_values {
                 let (rule, digits) = date_columns.get(col).map_or((DateRule::NoDates, &no_digits), |(rule, seen)| (*rule, &seen.digits));
                 let (mut value, mut format) = read_field(&f, opts.date_system, rule, digits, region.day_first);
-                // The one rule, whatever the form of a date: written back it is what stood there, or the field stays the
+                // The one rule, whatever stands there: written back it is the field's very text, or the field stays the
                 // text it is (also with an apostrophe in front, which typed input takes off).
                 if let Some(written) = opts.written_back {
-                    let same = match (&value, &format) {
-                        (Value::Text(text), _) => **text == *f,
-                        (_, Some(code)) => written(&value, code, opts.date_system).is_none_or(|text| text == f),
-                        _ => true,
+                    if matches!(value, Value::Number(_)) && !format.as_deref().is_some_and(is_date_code) {
+                        format = numbers::number_form(&f).map(String::from);
+                        if format.is_none() {
+                            value = Value::text(f.as_str());
+                        }
+                    }
+                    let same = match &value {
+                        Value::Text(text) => **text == *f,
+                        value => written(value, format.as_deref().unwrap_or("General"), opts.date_system) == f,
                     };
                     if !same {
                         (value, format) = (Value::text(f.as_str()), None);
                     }
+                    format = format.filter(|code| code != "General");
                 }
                 let style = match format {
                     Some(code) => match fmt_cache.get(&code) {

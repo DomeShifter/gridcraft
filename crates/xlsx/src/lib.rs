@@ -252,10 +252,11 @@ pub struct CsvOptions {
     /// Refuse (with [`IoError::TooLarge`], while reading) a file whose used range, from its first to
     /// its last non-empty cell, would pass this many cells; `None` for no limit.
     pub max_used_cells: Option<u64>,
-    /// How the file will be written back: the text of a value under a number format code when that is a date or a time,
-    /// `None` for any other format. With it a field becomes a date or a time only when that gives the field's very
-    /// text; else it stays the text it is, so no date is ever rewritten. `None`: every date typed input knows is read.
-    pub written_back: Option<fn(&gridcraft_core::Value, &str, DateSystem) -> Option<String>>,
+    /// How the file will be written back: the text of a value under a number format code. With it a field becomes a
+    /// number, a date, a time, a boolean or an error only when that gives the field's very text, and a number gets the
+    /// format that does (`1.50` is `0.00`); else it stays the text it is, so no field is ever rewritten. `None`:
+    /// everything typed input knows is read.
+    pub written_back: Option<fn(&gridcraft_core::Value, &str, DateSystem) -> String>,
 }
 
 impl Default for CsvOptions {

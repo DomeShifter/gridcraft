@@ -150,7 +150,10 @@ pub fn value_text(wb: &Workbook, sheet: &Sheet, c: CellRef) -> String {
 /// [`value_text`] for a value and a format code given apart from a cell (print takes the code
 /// from the cell's effective look, which a conditional format can override).
 pub fn value_text_as(wb: &Workbook, v: &Value, code: &str) -> String {
-    let f = format(v, code, wb);
+    filled(format(v, code, wb))
+}
+
+fn filled(f: Formatted) -> String {
     match f.fill {
         Some((_, pos)) => {
             let mut t = f.text;
@@ -163,11 +166,13 @@ pub fn value_text_as(wb: &Workbook, v: &Value, code: &str) -> String {
     }
 }
 
-/// The text of a value under a format code that shows a date or a time; `None` for any other code. As a text file gets
-/// it ([`value_text_as`]): dates have no fill.
-pub(crate) fn date_text(v: &Value, code: &str, sys: gridcraft_core::date::DateSystem) -> Option<String> {
-    let f = parsed(code);
-    f.is_date().then(|| format_value(v, &f, sys).text)
+/// The text of a value under a format code as a .csv or .tsv gets it, for reading and writing alike. As shown, with a
+/// point for the decimals; but General rounds a long number to what fits a cell, and a file has no such width.
+pub(crate) fn text_file_text(v: &Value, code: &str, sys: gridcraft_core::date::DateSystem) -> String {
+    match v {
+        Value::Number(n) if n.is_finite() && code.eq_ignore_ascii_case("General") => n.to_string(),
+        _ => filled(format_value(v, &parsed(code), sys)),
+    }
 }
 
 /// Tab-separated text of a range, as the system clipboard gets it.

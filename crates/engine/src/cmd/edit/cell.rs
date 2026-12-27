@@ -84,6 +84,17 @@ pub(crate) fn input_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gri
             style = wb.styles.derive(style, |s| s.num_fmt = gridcraft_model::NumFmt::new(own.as_deref().unwrap_or(code)));
         }
     }
+    if wb.csv_date.is_some()
+        && let Value::Number(n) = parsed.value
+    {
+        match text_file_format(n, wb.styles.get(style).num_fmt.as_str(), wb.date_system) {
+            Some(code) if code != wb.styles.get(style).num_fmt.as_str() => {
+                style = wb.styles.derive(style, |s| s.num_fmt = gridcraft_model::NumFmt::new(&code))
+            }
+            Some(_) => {}
+            None => parsed.value = Value::text(input),
+        }
+    }
     // Wrap text automatically when the input has line breaks (Alt+Enter).
     if input.contains('\n') && !wb.styles.get(style).align.wrap {
         style = wb.styles.derive(style, |s| s.align.wrap = true);
@@ -121,6 +132,41 @@ fn text_file_date(wb: &gridcraft_model::Workbook, sheet: usize, at: CellRef, cod
         return Some(whole);
     }
     Some(format!("{date} {}", if seconds { "hh:mm:ss" } else { "hh:mm" }))
+}
+
+/// The format a typed number gets in a workbook read from a text file, which keeps only what is shown: `code` when that
+/// shows the whole number, else the same with more decimals (2.555 typed over `1.50`), else General. A time gets seconds
+/// and three decimals of them when it has them; `None` when it has more, and only the text itself keeps them.
+fn text_file_format(n: f64, code: &str, sys: gridcraft_core::DateSystem) -> Option<String> {
+    let _scope = gridcraft_core::parse::LocaleScope::text_file();
+    if crate::display::parsed(code).is_date() {
+        let ms = n * 86_400_000.0;
+        let has_part_of = |unit: f64| (ms / unit - (ms / unit).round()).abs() * unit > 0.05;
+        let mut own = code.to_string();
+        if has_part_of(60_000.0) && !own.contains("ss") {
+            own = own.replacen(":mm", ":mm:ss", 1);
+        }
+        if has_part_of(1000.0) && !own.contains(".0") {
+            own = own.replacen("ss", "ss.000", 1);
+        }
+        return (!has_part_of(1.0) || !own.contains("ss")).then_some(own);
+    }
+    // Whether it is read back as another number; a format that doesn't show a number at all is somebody's own.
+    let loses = |code: &str| {
+        let shown = crate::display::text_file_text(&Value::Number(n), code, sys);
+        matches!(gridcraft_core::parse::parse_input(&shown, sys).value, Value::Number(m) if (m - n).abs() > n.abs() * 1e-14)
+    };
+    let mut own = code.to_string();
+    for _ in 0..15 {
+        if !loses(&own) {
+            return Some(own);
+        }
+        if own.contains('/') {
+            break;
+        }
+        own = crate::cmd::format::adjust_decimals(&own, &Value::Number(n), 1);
+    }
+    Some("General".into())
 }
 
 /// Like [`input_to_cell`] for what a person types into a cell: a formula that can't be entered
