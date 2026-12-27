@@ -11,8 +11,10 @@ use gridcraft_model::{Cell, NumFmt, Sheet, StyleId, Workbook};
 use crate::{CsvOptions, IoError, ReadReport};
 
 mod dates;
+mod numbers;
 use dates::Digits;
 pub use dates::text_date_form;
+pub use numbers::{plain_form, text_file_own, text_file_spaces, text_file_spelling};
 
 /// The largest CSV or tab-separated file written (bytes).
 pub const MAX_CSV_BYTES: usize = 512 << 20;
@@ -526,6 +528,11 @@ fn date_columns(text: &str, delim: char, quote: char, sys: DateSystem) -> Vec<(D
     columns
 }
 
+/// Whether a format given by typed input or by [`Digits`] shows a date or a time.
+fn is_date_code(code: &str) -> bool {
+    code.contains(['y', 'd', 'h', 'm', 's'])
+}
+
 /// Reads one field with the column's date rule; other values go through typed input. With it the number format that
 /// shows a date the way the field is written.
 fn read_field(field: &str, sys: DateSystem, rule: DateRule, digits: &Digits, day_first: bool) -> (Value, Option<String>) {
@@ -538,6 +545,37 @@ fn read_field(field: &str, sys: DateSystem, rule: DateRule, digits: &Digits, day
             (read.value, own.or_else(|| read.format.map(str::to_string)))
         }
     }
+}
+
+/// A field that reads as the number `n`: the number, the format it is shown in, and the format that writes back the field's
+/// very text (`None` when there is no way to). `None` for a code, which is no number.
+fn number_field(field: &str, n: f64, sys: DateSystem, written: fn(&Value, &str, DateSystem) -> String) -> Option<(f64, String, Option<String>)> {
+    // A number is one with spaces around it too (`a, 1.5`).
+    let bare = field.trim();
+    if numbers::is_code(bare) || !n.is_finite() {
+        return None;
+    }
+    let gives = |code: &String| written(&Value::Number(n), code, sys) == bare;
+    let exact = numbers::number_form(bare).map(String::from).filter(gives).or_else(|| numbers::with_decimals(bare).filter(gives));
+    if let Some(own) = exact {
+        if bare.len() == field.len() {
+            return Some((n, own.clone(), Some(own)));
+        }
+        if let Some(code) = field.split_once(bare).and_then(|(before, after)| numbers::spaced(&own, before, after)) {
+            return Some((n, own, Some(code)));
+        }
+        let code = numbers::remembered(&own, field);
+        return Some((n, own, code));
+    }
+    // Not the zero with a minus: only the text itself has that.
+    let n = if n == 0.0 { 0.0 } else { n };
+    let whole = |code: &String| {
+        let text = written(&Value::Number(n), code, sys);
+        matches!(parse_input(&text, sys).value, Value::Number(m) if (m - n).abs() <= n.abs() * 1e-14)
+    };
+    let own = numbers::nearest(bare).filter(whole).unwrap_or_else(|| numbers::plain_form(n).into());
+    let code = numbers::remembered(&own, field);
+    Some((n, own, code))
 }
 
 pub fn read_csv(bytes: &[u8], opts: &CsvOptions) -> Result<Workbook, IoError> {
@@ -571,6 +609,8 @@ pub(crate) fn read_csv_rows(bytes: &[u8], opts: &CsvOptions, max_rows: u32) -> R
     let mut sheet = Sheet::new("Sheet1");
     let mut styles = std::mem::take(&mut wb.styles);
     let mut fmt_cache: HashMap<String, StyleId> = HashMap::new();
+    // Fields whose text is remembered in a format of its own, and those for which there was no room.
+    let (mut remembered, mut respelled) = (0, 0);
     let no_digits = Digits::default();
     let mut row: u32 = 0;
     // The bounding box of the non-empty cells, which is the sheet's used range.
@@ -597,17 +637,32 @@ pub(crate) fn read_csv_rows(bytes: &[u8], opts: &CsvOptions, max_rows: u32) -> R
             let cell = if opts.parse_values {
                 let (rule, digits) = date_columns.get(col).map_or((DateRule::NoDates, &no_digits), |(rule, seen)| (*rule, &seen.digits));
                 let (mut value, mut format) = read_field(&f, opts.date_system, rule, digits, region.day_first);
-                // The one rule, whatever the form of a date: written back it is what stood there, or the field stays the
-                // text it is (also with an apostrophe in front, which typed input takes off).
+                // Whatever reads as a number is one, and counts; only a code (`007`) stays text. Written back, anything is the
+                // field's very text: a number by its format, or else by the text that its format remembers.
                 if let Some(written) = opts.written_back {
-                    let same = match (&value, &format) {
-                        (Value::Text(text), _) => **text == *f,
-                        (_, Some(code)) => written(&value, code, opts.date_system).is_none_or(|text| text == f),
-                        _ => true,
-                    };
-                    if !same {
-                        (value, format) = (Value::text(f.as_str()), None);
+                    match value {
+                        Value::Number(n) if !format.as_deref().is_some_and(is_date_code) => {
+                            // Typed input drops the minus of `-0.0`.
+                            let n = if n == 0.0 && f.trim_start().starts_with('-') { -0.0 } else { n };
+                            (value, format) = match number_field(&f, n, opts.date_system, written) {
+                                Some((n, own, Some(code)))
+                                    if own == code || fmt_cache.contains_key(&code) || remembered < numbers::MAX_REMEMBERED =>
+                                {
+                                    remembered += usize::from(!fmt_cache.contains_key(&code) && own != code);
+                                    (Value::Number(n), Some(code))
+                                }
+                                Some((n, own, _)) => {
+                                    respelled += 1;
+                                    (Value::Number(if n == 0.0 { 0.0 } else { n }), Some(own))
+                                }
+                                None => (Value::text(f.as_str()), None),
+                            };
+                        }
+                        Value::Text(ref text) if **text == *f => {}
+                        _ if written(&value, format.as_deref().unwrap_or("General"), opts.date_system) == f => {}
+                        _ => (value, format) = (Value::text(f.as_str()), None),
                     }
+                    format = format.filter(|code| code != "General");
                 }
                 let style = match format {
                     Some(code) => match fmt_cache.get(&code) {
@@ -644,6 +699,11 @@ pub(crate) fn read_csv_rows(bytes: &[u8], opts: &CsvOptions, max_rows: u32) -> R
         report.warn(
             "This file has more rows or columns than a sheet can hold. Only the first part is shown, and it opens to read only, so that the rest stays in the file.",
         );
+    }
+    if respelled > 0 {
+        report.warn(format!(
+            "{respelled} numbers in this file are written in an unusual way. They keep their value, but saving a change writes them in a plainer way."
+        ));
     }
     wb.styles = styles;
     wb.sheets = vec![Arc::new(sheet)];

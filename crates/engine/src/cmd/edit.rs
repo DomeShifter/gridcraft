@@ -21,7 +21,10 @@ mod paste_special;
 mod selection;
 
 use cell::{cell_set, range_fill, range_set_values};
-pub(crate) use cell::{check_arg_counts, input_to_cell, typed_input_to_cell, is_formula_input, json_to_input, parse_typed_formula};
+pub(crate) use cell::{
+    check_arg_counts, formula_style, input_to_cell, is_formula_input, json_to_input, parse_typed_formula, show_written_numbers, typed_input_to_cell,
+    without_text_file_forms,
+};
 #[cfg(test)]
 pub(crate) use clipboard::parse_tsv;
 use clipboard::{clear_clipboard, copy, cut, paste, range_move};
@@ -283,7 +286,7 @@ fn clear(s: &mut Session, p: &Json, what: &str) -> Result<Json> {
             return Ok(Json::Null);
         }
     }
-        // Notes and links aren't cell contents, so the cell comparison that guards a protected sheet
+    // Notes and links aren't cell contents, so the cell comparison that guards a protected sheet
     // doesn't see them go: a locked cell's are refused here, stored cell or not.
     if matches!(what, "all" | "comments" | "hyperlinks") {
         let d = s.doc()?;
@@ -414,6 +417,8 @@ fn format_painter(s: &mut Session, p: &Json) -> Result<Json> {
         let Some((wb, sheet, src, sticky)) = s.format_painter.clone() else { return Err(EngineError::Other("Pick up a format first.".into())) };
         let dest_sheet = s.doc()?.wb.active_sheet();
         let same = std::sync::Arc::ptr_eq(&wb, &s.doc()?.wb) || s.doc()?.wb.styles == wb.styles;
+        let plain = if same { None } else { without_text_file_forms(&wb).map(std::sync::Arc::new) };
+        let wb = plain.unwrap_or(wb);
         edit(s, |cx| {
             let Some(src_sheet) = wb.sheet(sheet) else { return Ok(()) };
             let (h, w) = (src.height(), src.width());

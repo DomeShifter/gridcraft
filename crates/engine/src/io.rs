@@ -358,9 +358,9 @@ fn read_plain(name: &str, bytes: &[u8], csv_as_text: bool) -> Result<(Workbook, 
     }
 }
 
-/// How a .csv or .tsv is read: its dates only when [`csv`] writes them back letter for letter.
+/// How a .csv or .tsv is read: numbers, dates and the rest only when [`csv`] writes them back letter for letter.
 fn text_file_options(as_text: bool) -> gridcraft_xlsx::CsvOptions {
-    gridcraft_xlsx::CsvOptions { parse_values: !as_text, written_back: Some(crate::display::date_text), ..Default::default() }
+    gridcraft_xlsx::CsvOptions { parse_values: !as_text, written_back: Some(crate::display::text_file_text), ..Default::default() }
 }
 
 /// What to tell the user when one part of an XLSX package unpacks to more than the reader's
@@ -511,6 +511,12 @@ pub fn save_bytes(wb: &Workbook, path: &str) -> Result<Vec<u8>> {
     save_bytes_as(wb, path, kind)
 }
 
+/// `wb` read from a text file, for a sheet or format that goes to another workbook: without how that file writes its
+/// numbers. `None` when it holds nothing of that.
+pub fn without_text_file_forms(wb: &Workbook) -> Option<Workbook> {
+    crate::cmd::edit::without_text_file_forms(wb)
+}
+
 /// Encodes a workbook as `kind`, whatever `path`'s extension says.
 pub fn save_bytes_as(wb: &Workbook, path: &str, kind: FileKind) -> Result<Vec<u8>> {
     let sheet = wb.active_sheet();
@@ -519,6 +525,8 @@ pub fn save_bytes_as(wb: &Workbook, path: &str, kind: FileKind) -> Result<Vec<u8
         // the VBA project, so any other name saves without it, as Excel does.
         // Macros, and button actions xlsx has no place for, travel in hidden names.
         FileKind::Xlsx => {
+            let plain = crate::cmd::edit::without_text_file_forms(wb);
+            let wb = plain.as_ref().unwrap_or(wb);
             let named = crate::macros::with_names(wb)?;
             let named = match crate::cmd::controls::with_action_names(named.as_ref().unwrap_or(wb))? {
                 Some(w) => Some(w),
@@ -579,16 +587,7 @@ fn csv(wb: &Workbook, sh: &Sheet, delimiter: u8) -> Result<Vec<u8>> {
         if let Some(text) = date_with_whole_year(wb, sh, c) {
             return text;
         }
-        // General's grid-width formatting rounds large identifiers to scientific notation.
-        // Delimited files have no column width, so preserve the whole numeric value instead.
-        if wb.styles.get(sh.style_id(c)).num_fmt.as_str().eq_ignore_ascii_case("General")
-            && let gridcraft_core::Value::Number(number) = sh.value(c)
-            && number.is_finite()
-        {
-            number.to_string()
-        } else {
-            crate::display::value_text(wb, sh, c)
-        }
+        crate::display::text_file_text(&sh.value(c), wb.styles.get(sh.style_id(c)).num_fmt.as_str(), wb.date_system)
     })
     .map_err(|e| EngineError::Other(e.to_string()))
 }
@@ -1176,6 +1175,8 @@ pub fn image_size(data: &[u8]) -> Option<(u32, u32)> {
 
 #[cfg(test)]
 mod csv_dates_tests;
+#[cfg(test)]
+mod csv_numbers_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

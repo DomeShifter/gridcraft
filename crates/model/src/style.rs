@@ -504,6 +504,15 @@ impl StyleTable {
     pub fn iter(&self) -> impl Iterator<Item = (StyleId, &Style)> {
         self.styles.iter().enumerate().map(|(i, s)| (StyleId(i as u32), s))
     }
+    /// Gives every style whose number format `f` changes the new one, in place.
+    pub fn change_number_formats(&mut self, f: impl Fn(&str) -> Option<String>) {
+        for style in &mut self.styles {
+            if let Some(code) = f(style.num_fmt.as_str()) {
+                style.num_fmt = NumFmt::new(&code);
+            }
+        }
+        self.rebuild_index();
+    }
     pub fn rebuild_index(&mut self) {
         self.index = self.styles.iter().enumerate().map(|(i, s)| (s.clone(), StyleId(i as u32))).collect();
     }

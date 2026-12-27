@@ -5525,11 +5525,11 @@ fn csv_as_text_keeps_identifier_columns_as_written() {
         s.execute("file.open", p).unwrap();
     };
     let value = |s: &mut Session, cell: &str| s.execute("cell.get", json!({"cell": cell})).unwrap()["value"].clone();
-    // By default fields are typed like typed input: the leading zero is lost and the GTIN is a number.
+    // By default a field is a number when it is written back as it stands: the GTIN is, a leading zero makes text.
     let mut s = s();
     open(&mut s, json!({}));
     assert!(value(&mut s, "A2").is_number());
-    assert_eq!(value(&mut s, "B2").as_f64(), Some(1234.0));
+    assert_eq!(value(&mut s, "B2"), json!("01234"));
     // With csvAsText every field stays the text the file holds, and saves back unchanged.
     let mut s = self::s();
     open(&mut s, json!({"csvAsText": true}));
