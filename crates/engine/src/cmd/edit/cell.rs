@@ -22,7 +22,11 @@ pub(crate) fn is_formula_input(input: &str) -> bool {
 /// format). Inherits the destination's cell, row or column style, including its number
 /// format, before parsing. Errors when the formula can't be parsed.
 pub(crate) fn input_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gridcraft_model::Workbook) -> Result<Option<Cell>> {
-    let style = wb.sheet(sheet).map(|sh| sh.style_id(at)).unwrap_or_default();
+    let mut style = wb.sheet(sheet).map(|sh| sh.style_id(at)).unwrap_or_default();
+    // The spaces around a number of a text file go with that number.
+    if let Some((own, ..)) = gridcraft_xlsx::text_file_spaces(wb.styles.get(style).num_fmt.as_str()) {
+        style = wb.styles.derive(style, |s| s.num_fmt = gridcraft_model::NumFmt::new(&own));
+    }
     if input.is_empty() {
         let c = Cell { value: Value::Empty, formula: None, style, py: None };
         return Ok(if c.is_blank() { None } else { Some(c) });

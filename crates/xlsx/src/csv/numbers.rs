@@ -68,6 +68,29 @@ pub(super) fn number_form(text: &str) -> Option<Cow<'static, str>> {
     Some(if in_brackets.is_some() { format!("{one};({one})") } else { one }.into())
 }
 
+/// `code` for a number that has `before` and `after` around it in its file (`a, 1.5`). They stand in the section for text,
+/// which a number never uses: the cell shows and counts as without them, and only the text file gets them back.
+/// `General` with a space in front is `General;-General;General;" "@`. As it was when the code would be too long.
+pub(super) fn spaced(code: &str, before: &str, after: &str) -> String {
+    let (more, less) = code.split_once(';').map_or_else(|| (code, format!("-{code}")), |(more, less)| (more, less.to_string()));
+    let quoted = |s: &str| if s.is_empty() { String::new() } else { format!("\"{s}\"") };
+    let own = format!("{more};{less};{more};{}@{}", quoted(before), quoted(after));
+    if own.chars().count() > 255 || [before, after].iter().any(|s| s.contains(char::is_control)) { code.to_string() } else { own }
+}
+
+/// The format and the spaces before and after that [`spaced`] put together; `None` for any other format.
+pub fn text_file_spaces(code: &str) -> Option<(String, &str, &str)> {
+    let (rest, text) = code.rsplit_once(';')?;
+    let (before, after) = text.split_once('@').filter(|_| text.len() > 1)?;
+    let blank = |s: &str| s.is_empty() || s.len() > 2 && s.starts_with('"') && s.ends_with('"') && s.trim_matches('"').chars().all(char::is_whitespace);
+    let [more, less, zero] = rest.split(';').collect::<Vec<_>>()[..] else { return None };
+    if !blank(before) || !blank(after) || more != zero {
+        return None;
+    }
+    let own = if less.strip_prefix('-') == Some(more) { more.to_string() } else { format!("{more};{less}") };
+    Some((own, before.trim_matches('"'), after.trim_matches('"')))
+}
+
 /// The format with as many decimals as `text` has, for a plain number with more digits than it needs (`0.10000000000000001`).
 pub(super) fn with_decimals(text: &str) -> Option<String> {
     let (_, decimals) = text.split_once('.')?;

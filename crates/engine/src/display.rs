@@ -169,6 +169,12 @@ fn filled(f: Formatted) -> String {
 /// The text of a value under a format code as a .csv or .tsv gets it, for reading and writing alike. As shown, with a
 /// point for the decimals; but General rounds a long number to what fits a cell, and a file has no such width.
 pub(crate) fn text_file_text(v: &Value, code: &str, sys: gridcraft_core::date::DateSystem) -> String {
+    if let Some((own, before, after)) = gridcraft_xlsx::text_file_spaces(code) {
+        return match v {
+            Value::Number(_) => format!("{before}{}{after}", text_file_text(v, &own, sys)),
+            _ => text_file_text(v, "General", sys),
+        };
+    }
     if let Value::Number(n) = v
         && let Some(text) = every_digit(*n, code)
     {

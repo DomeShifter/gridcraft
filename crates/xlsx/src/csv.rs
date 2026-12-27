@@ -14,6 +14,7 @@ mod dates;
 mod numbers;
 use dates::Digits;
 pub use dates::text_date_form;
+pub use numbers::text_file_spaces;
 
 /// The largest CSV or tab-separated file written (bytes).
 pub const MAX_CSV_BYTES: usize = 512 << 20;
@@ -610,14 +611,16 @@ pub(crate) fn read_csv_rows(bytes: &[u8], opts: &CsvOptions, max_rows: u32) -> R
                     let number = match value {
                         // Typed input drops the minus of `-0.0`.
                         Value::Number(n) if !format.as_deref().is_some_and(is_date_code) => {
-                            Some(if n == 0.0 && f.starts_with('-') { -0.0 } else { n })
+                            Some(if n == 0.0 && f.trim_start().starts_with('-') { -0.0 } else { n })
                         }
                         _ => None,
                     };
-                    let gives = |value: &Value, code: &str| written(value, code, opts.date_system) == f;
+                    // A number is one with spaces around it too (`a, 1.5`); its format keeps them.
+                    let bare = if number.is_some() { f.trim() } else { f.as_str() };
+                    let gives = |value: &Value, code: &str| written(value, code, opts.date_system) == bare;
                     if let Some(n) = number {
                         value = Value::Number(n);
-                        format = numbers::number_form(&f).map(String::from);
+                        format = numbers::number_form(bare).map(String::from);
                     }
                     let mut same = match &value {
                         Value::Text(text) => **text == *f,
@@ -626,17 +629,23 @@ pub(crate) fn read_csv_rows(bytes: &[u8], opts: &CsvOptions, max_rows: u32) -> R
                     };
                     if !same
                         && format.as_deref() == Some("General")
-                        && let Some(code) = numbers::with_decimals(&f)
+                        && let Some(code) = numbers::with_decimals(bare)
                         && gives(&value, &code)
                     {
                         (format, same) = (Some(code), true);
                     }
                     if !same {
-                        (value, format) = match number.and_then(|n| Some((n, numbers::measured(&f, n)?))) {
+                        (value, format) = match number.and_then(|n| Some((n, numbers::measured(bare, n)?))) {
                             // Not the zero with a minus: written as `-0` it would be read as text.
                             Some((n, form)) => (Value::Number(if n == 0.0 { 0.0 } else { n }), Some(form.into())),
                             None => (Value::text(f.as_str()), None),
                         };
+                    }
+                    if bare.len() < f.len()
+                        && matches!(value, Value::Number(_))
+                        && let Some((before, after)) = f.split_once(bare)
+                    {
+                        format = format.map(|code| numbers::spaced(&code, before, after));
                     }
                     format = format.filter(|code| code != "General");
                 }

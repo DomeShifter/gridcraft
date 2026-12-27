@@ -178,7 +178,16 @@ fn whatever_stands_in_a_file_stays_the_same() {
                     .map(|&own| {
                         let kind = if next(10) == 0 { next(19) } else { own };
                         let odd = next(8) == 0;
-                        (if odd { 99 } else { kind }, any_field(kind, odd, &mut next))
+                        let field = any_field(kind, odd, &mut next);
+                        // Spaces around a number: it still counts.
+                        let field = match next(24) {
+                            0 => format!(" {field}"),
+                            1 => format!("   {field}"),
+                            2 => format!("{field} "),
+                            3 => format!("  {field}  "),
+                            _ => field,
+                        };
+                        (if odd { 99 } else { kind }, field)
                     })
                     .collect()
             })
@@ -261,6 +270,14 @@ fn a_field_is_a_number_when_its_text_can_be_written_back() {
         ("2.2250738585072014e-308", f64::MIN_POSITIVE),
         ("-0.0", 0.0),
         ("1234567890123456.8", 1234567890123456.8),
+        (" 5", 5.0),
+        ("5 ", 5.0),
+        ("  -1.50 ", -1.5),
+        (" (1,200.50)", -1200.5),
+        (" 1.5e-05", 1.5e-5),
+        (" 12.50%", 0.125),
+        (" 3 7/16", 3.4375),
+        (" -0.0", 0.0),
     ] {
         let wb = read("t.csv", &format!("a\r\n\"{field}\"\r\n"));
         assert_eq!(value(&wb, 1, 0), Value::Number(want), "{field}");
@@ -280,8 +297,9 @@ fn a_field_is_a_number_when_its_text_can_be_written_back() {
         "4111111111111111",
         "31 5/2026",
         "2 2/4",
-        " 5",
-        "5 ",
+        " 007",
+        " 1e5",
+        "+5 ",
         "true",
         "'5",
         "=1+1",
@@ -366,6 +384,25 @@ fn a_measurement_in_a_form_of_its_own_stays_a_number() {
     }
 }
 
+/// `name, 1.5`, as many programs and people write it.
+#[test]
+fn a_number_with_spaces_around_it_counts_and_keeps_them() {
+    let _r = region(REGIONS[1]);
+    let file = "name, value\r\na, 1.5\r\nb,  -2.25\r\nc,1000 \r\nd, 007\r\ne, 1e5\r\nf, 0.30000000000000004\r\n";
+    let mut s = Session::new();
+    s.execute("file.open", json!({"name": "t.csv", "base64": base64_encode(file.as_bytes())})).unwrap();
+    s.execute("cell.set", json!({"cell": "A1", "input": "Name"})).unwrap();
+    let wb = &s.active().unwrap().wb;
+    assert_eq!(write("t.csv", wb), file.replacen("name", "Name", 1));
+    let shown: Vec<String> = (1..7).map(|row| crate::display::cell_text(wb, wb.sheet(0).unwrap(), CellRef::new(row, 1))).collect();
+    assert_eq!(shown, ["1.5", "-2.25", "1000", " 007", " 1e5", "0.3"]);
+    for (cell, formula, want) in [("D1", "=SUM(B2:B7)", 999.55), ("D2", "=COUNT(B2:B7)", 4.0)] {
+        s.execute("cell.set", json!({"cell": cell, "input": formula})).unwrap();
+        let Value::Number(n) = value(&s.active().unwrap().wb, u32::from(cell == "D2"), 3) else { panic!("{formula}") };
+        assert!((n - want).abs() < 1e-9, "{formula}: {n}");
+    }
+}
+
 /// What a person types is what the cell shows and what the file gets, whatever format the old field left.
 #[test]
 fn a_typed_number_is_not_shown_in_the_old_fields_form() {
@@ -377,6 +414,9 @@ fn a_typed_number_is_not_shown_in_the_old_fields_form() {
         ("0.10000000000000001", "2.345", "2.345", "2.345"),
         ("1.000000000000000056e-01", "7", "7", "7"),
         ("0.30000000000000004", "2.345", "2.345", "2.345"),
+        (" 1.5", "2.345", "2.345", "2.345"),
+        (" 1.50 ", "3", "3.00", "3.00"),
+        (" 1.5", "word", "word", "word"),
     ] {
         let mut s = Session::new();
         s.execute("file.open", json!({"name": "t.csv", "base64": base64_encode(format!("a\r\n{old}\r\n").as_bytes())})).unwrap();
