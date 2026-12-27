@@ -241,7 +241,7 @@ pub fn write_xlsx_named_with(wb: &Workbook, kind: XlsxKind, book_name: &str, fun
 }
 
 /// CSV import options.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct CsvOptions {
     /// Field separator; `0` auto-detects comma, semicolon or tab.
     pub delimiter: u8,
@@ -252,11 +252,15 @@ pub struct CsvOptions {
     /// Refuse (with [`IoError::TooLarge`], while reading) a file whose used range, from its first to
     /// its last non-empty cell, would pass this many cells; `None` for no limit.
     pub max_used_cells: Option<u64>,
+    /// How the file will be written back: the text of a value under a number format code when that is a date or a time,
+    /// `None` for any other format. With it a field becomes a date or a time only when that gives the field's very
+    /// text; else it stays the text it is, so no date is ever rewritten. `None`: every date typed input knows is read.
+    pub written_back: Option<fn(&gridcraft_core::Value, &str, DateSystem) -> Option<String>>,
 }
 
 impl Default for CsvOptions {
     fn default() -> Self {
-        CsvOptions { delimiter: b',', quote: b'"', date_system: DateSystem::D1900, parse_values: true, max_used_cells: None }
+        CsvOptions { delimiter: b',', quote: b'"', date_system: DateSystem::D1900, parse_values: true, max_used_cells: None, written_back: None }
     }
 }
 

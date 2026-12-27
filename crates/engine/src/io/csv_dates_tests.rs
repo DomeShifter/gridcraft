@@ -94,6 +94,132 @@ fn random_date_columns_are_the_same_bytes_in_every_region() {
     assert!(dates > 1500, "most of them are read as dates: {dates}");
 }
 
+/// Dates and times in any form somebody might write, in columns longer than the first look at them: open and save
+/// changes nothing. Not a list of forms we know: day, month, year, time, spaces and case are thrown together.
+#[test]
+fn whatever_a_date_looks_like_the_file_stays_the_same() {
+    use std::fmt::Write as _;
+    const CANADA: (bool, &str) = (false, "yyyy-mm-dd");
+    let mut seed = 0x1697_u64;
+    let mut next = |n: usize| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as usize % n
+    };
+    let (mut dates, mut fields) = (0, 0);
+    let mut changed: Vec<String> = vec![];
+    for round in 0..60 {
+        let rows = 230 + next(200);
+        // A column has a form of its own, and now and then a field in any other; some start with a word for long.
+        let own: Vec<(usize, usize)> = (0..6).map(|_| (next(12), next(14))).collect();
+        let first: Vec<usize> = (0..6).map(|_| if next(3) == 0 { 210 } else { 0 }).collect();
+        let mut table: Vec<Vec<String>> = vec![];
+        for row in 0..rows {
+            let mut line = vec![];
+            for (&(form, clock), &from) in own.iter().zip(&first) {
+                let odd = next(12) == 0;
+                let (form, clock) = if odd { (next(12), next(14)) } else { (form, clock) };
+                line.push(if row < from { "open".into() } else { any_date(form, clock, odd, &mut next) });
+            }
+            table.push(line);
+        }
+        let mut text = String::from("a,b,c,d,e,f\r\n");
+        for line in &table {
+            let quoted: Vec<String> = line.iter().map(|f| if f.contains(',') { format!("\"{f}\"") } else { f.clone() }).collect();
+            let _ = write!(text, "{}\r\n", quoted.join(","));
+        }
+        for who in [UK, US, CANADA] {
+            let back = through(&text, who, who);
+            changed.extend(text.lines().zip(back.lines()).filter(|(a, b)| a != b).map(|(a, b)| format!("{round} {who:?}: {a}  ->  {b}")));
+            assert!(back == text || !changed.is_empty(), "round {round}: only the line ends differ");
+            let _r = region(who.0, who.1);
+            let (wb, _) = open_bytes("t.csv", text.as_bytes()).unwrap();
+            let cells = wb.sheet(0).unwrap().cells.iter().filter(|(_, cell)| matches!(cell.value, gridcraft_core::Value::Number(_)));
+            dates += cells.count();
+            fields += table.iter().flatten().filter(|f| *f != "open").count();
+        }
+    }
+    println!("RANDOM {} lines changed; {dates} of {fields} fields are dates", changed.len());
+    assert!(changed.is_empty(), "{} lines changed, as:\n{}", changed.len(), changed.iter().step_by(changed.len() / 12 + 1).cloned().collect::<Vec<_>>().join("\n"));
+    assert!(dates * 2 > fields, "most of them are still read as dates: {dates} of {fields}");
+}
+
+/// A made-up date (`form`) with a time (`clock`); `odd`: also in ways hardly anybody writes.
+fn any_date(form: usize, clock: usize, odd: bool, next: &mut impl FnMut(usize) -> usize) -> String {
+    let (d, m, y) = (1 + next(28), 1 + next(12), 1905 + next(200));
+    let (h, min, s) = (next(24), next(60), next(60));
+    let long = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][m - 1];
+    let short = &long[..3];
+    let date = match form {
+        0 => format!("{d:02}/{m:02}/{y}"),
+        1 => format!("{d}/{m}/{y}"),
+        2 => format!("{m}/{d}/{y}"),
+        3 => format!("{y}-{m:02}-{d:02}"),
+        4 => format!("{d:02}.{m:02}.{:02}", y % 100),
+        5 => format!("{d}-{short}-{y}"),
+        6 => format!("{d} {long} {y}"),
+        7 => format!("{long} {d}, {y}"),
+        8 => format!("{d:02}-{m:02}-{y}"),
+        9 => format!("{y}/{m}/{d}"),
+        10 => String::new(),
+        _ => format!("{short} {d:02}, {y}"),
+    };
+    let half = if h < 12 { "AM" } else { "PM" };
+    let h12 = (h + 11) % 12 + 1;
+    let time = match clock {
+        0 => format!("{h:02}:{min:02}"),
+        1 => format!("{h}:{min:02}"),
+        2 => format!("{h:02}:{min:02}:{s:02}"),
+        3 => format!("{h12}:{min:02} {half}"),
+        4 => format!("{h:02}:{min:02}:{s:02}.{:03}", next(1000)),
+        5 if odd => format!("{h:02}:{min:02}:{s:02}.{:06}", next(1_000_000)),
+        6 if odd => format!("{h12}:{min:02}{}", half.to_lowercase()),
+        7 if odd => ["24:00", "24:00:00", "00:00", "12:00 AM", "99:59", "10:30:60", "9 PM", "7:5"][next(8)].to_string(),
+        _ if form == 10 => format!("{h:02}:{min:02}"),
+        _ => String::new(),
+    };
+    let between = if date.is_empty() || time.is_empty() { "" } else if odd { [" ", "  ", "T", ", ", " at "][next(5)] } else { " " };
+    let text = format!("{date}{between}{time}");
+    match if odd { next(9) } else { 8 } {
+        0 => text.to_lowercase(),
+        1 => text.to_uppercase(),
+        2 => format!(" {text}"),
+        3 => format!("{text} "),
+        4 => text.replace(['/', '-'], " / "),
+        5 => text.replace("Sep", "Sept"),
+        6 => format!("{text}Z"),
+        7 => ["Mon ", "Friday, ", "~", "'"][next(4)].to_string() + &text,
+        _ => text,
+    }
+}
+
+/// What the independent reader found on 27 December.
+#[test]
+fn a_date_that_cannot_be_written_back_stays_text() {
+    let late = "word\r\n".repeat(300) + "31/05/2026\r\n";
+    for text in [
+        late.as_str(),
+        "2026-03-04 10:30:15.123456\r\n",
+        "4 march 2031 10:30\r\n",
+        "31/05/2026 24:00\r\n",
+        "10:30:15.1234\r\n",
+        "4 Sept 2026\r\n",
+        "4-MAR-2026\r\n",
+        "3 / 4 / 2026\r\n",
+        " 31/05/2026\r\n",
+        "9:30 pm\r\n",
+        "'31/05/2026\r\n",
+        "'tis\r\n",
+    ] {
+        for who in [UK, US] {
+            assert_eq!(through(text, who, who), text);
+        }
+    }
+    let _r = region(UK.0, UK.1);
+    let sheet = |text: &str| open_bytes("t.csv", text.as_bytes()).unwrap().0;
+    assert!(matches!(sheet(&late).sheet(0).unwrap().value(CellRef::new(300, 0)), gridcraft_core::Value::Number(_)), "a late date is a date");
+    assert_eq!(sheet("4-MAR-2026\r\n").sheet(0).unwrap().value(CellRef::new(0, 0)), gridcraft_core::Value::text("4-MAR-2026"));
+}
+
 /// The file after `typed` was entered by somebody whose region is `who`, in a file read in region `file`.
 fn typed(text: &str, file: (bool, &str), who: (bool, &str), typed: &[(&str, &str)]) -> String {
     let mut s = Session::new();
