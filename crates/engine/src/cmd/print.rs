@@ -58,7 +58,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Export as PDF",
             ["File", "Export"],
             None,
-            "{path?, sheets?: active|all, range?: \"A1:F40\" (active sheet), fitToPage?: bool} → {pages, cut: bool (more pages than one print can have were left out), bytes, path or base64 (when no path)}. Honours each sheet's Page Setup. Also takes pages?: \"1-3, 5\" and the settings of pageLayout.pageSetup (paper, orientation, margins, scale, fitWidth, fitHeight, gridlines, headings, titleRows, printArea…): they hold for this print only and are not written into the file.",
+            "{path?, sheets?: active|all, range?: \"A1:F40\" (active sheet), fitToPage?: bool} → {pages, cut: bool (more pages than one print can have were left out), lettersLeftOut: how many different letters (Chinese, rare signs) it had no room for, bytes, path or base64 (when no path)}. Honours each sheet's Page Setup. Also takes pages?: \"1-3, 5\" and the settings of pageLayout.pageSetup (paper, orientation, margins, scale, fitWidth, fitHeight, gridlines, headings, titleRows, printArea…): they hold for this print only and are not written into the file.",
             has_doc,
             export_pdf
         ),
@@ -67,7 +67,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Print…",
             ["File"],
             Some("Cmd+P"),
-            "{path?, sheets?: active|all, range?, fitToPage?: bool} → {pages, cut: bool (more pages than one print can have were left out), bytes, base64} — the PDF the UI hands to the system print dialog. Also takes pages?: \"1-3, 5\" and the settings of pageLayout.pageSetup (paper, orientation, margins, scale, fitWidth, fitHeight, gridlines, headings, titleRows, printArea…): they hold for this print only and are not written into the file.",
+            "{path?, sheets?: active|all, range?, fitToPage?: bool} → {pages, cut: bool (more pages than one print can have were left out), lettersLeftOut: how many different letters (Chinese, rare signs) it had no room for, bytes, base64} — the PDF the UI hands to the system print dialog. Also takes pages?: \"1-3, 5\" and the settings of pageLayout.pageSetup (paper, orientation, margins, scale, fitWidth, fitHeight, gridlines, headings, titleRows, printArea…): they hold for this print only and are not written into the file.",
             has_doc,
             print
         ),
@@ -76,7 +76,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Print Preview",
             ["File"],
             None,
-            "{page? (1-based, among the pages printed), sheets?: active|all, range?, fitToPage?, …the choices of file.print} → {pages, allPages (before `pages` chose some), cut: bool (more pages than one print can have were left out), pageList: [{page, sheet, range, rows, columns, scale, paper, orientation, pageOrder, width, height}]} in print order",
+            "{page? (1-based, among the pages printed), sheets?: active|all, range?, fitToPage?, …the choices of file.print} → {pages, allPages (before `pages` chose some), cut: bool (more pages than one print can have were left out), lettersLeftOut: how many different letters (Chinese, rare signs) it had no room for, pageList: [{page, sheet, range, rows, columns, scale, paper, orientation, pageOrder, width, height}]} in print order",
             has_doc,
             print_preview
         ),
@@ -99,27 +99,29 @@ pub const MAX_PAGES: usize = 2000;
 
 // ---------------------------------------------------------------- commands
 
-/// The PDF, its number of pages, and whether pages past the limit were left out.
-fn build_pdf(s: &Session, p: &Json, cmd: &str) -> Result<(Vec<u8>, usize, bool)> {
+/// The PDF, and what is said of it: its number of pages, and what was left out.
+fn build_pdf(s: &Session, p: &Json, cmd: &str) -> Result<(Vec<u8>, Json)> {
     let mut job = PrintJob::from_params(s, p, cmd)?;
     let (bytes, pages) = job.pdf(&s.doc()?.wb);
-    Ok((bytes, pages, job.leaves_out()))
+    let said = json!({"pages": pages, "cut": job.leaves_out(), "lettersLeftOut": job.letters_left_out(), "bytes": bytes.len()});
+    Ok((bytes, said))
 }
 
 pub(crate) fn export_pdf(s: &mut Session, p: &Json) -> Result<Json> {
-    let (bytes, pages, cut) = build_pdf(s, p, "file.exportPdf")?;
+    let (bytes, mut out) = build_pdf(s, p, "file.exportPdf")?;
     match str_param(p, "path").filter(|x| !x.is_empty()) {
         Some(path) => {
             crate::io::write_file(path, &bytes)?;
-            Ok(json!({"pages": pages, "cut": cut, "bytes": bytes.len(), "path": path}))
+            out["path"] = json!(path);
         }
-        None => Ok(json!({"pages": pages, "cut": cut, "bytes": bytes.len(), "base64": crate::io::base64_encode(&bytes)})),
+        None => out["base64"] = json!(crate::io::base64_encode(&bytes)),
     }
+    Ok(out)
 }
 
 fn print(s: &mut Session, p: &Json) -> Result<Json> {
-    let (bytes, pages, cut) = build_pdf(s, p, "file.print")?;
-    let mut out = json!({"pages": pages, "cut": cut, "bytes": bytes.len(), "base64": crate::io::base64_encode(&bytes)});
+    let (bytes, mut out) = build_pdf(s, p, "file.print")?;
+    out["base64"] = json!(crate::io::base64_encode(&bytes));
     if let Some(path) = str_param(p, "path").filter(|x| !x.is_empty()) {
         crate::io::write_file(path, &bytes)?;
         out["path"] = json!(path);

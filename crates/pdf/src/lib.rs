@@ -18,6 +18,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+mod drawn;
 mod embed;
 mod metrics;
 mod own;
@@ -857,10 +858,20 @@ const LEVEL: u8 = 3;
 
 /// A stream object with these entries in its dictionary.
 fn stream(dict: &str, data: &[u8], compress: bool) -> Vec<u8> {
-    let packed = compress.then(|| miniz_oxide::deflate::compress_to_vec_zlib(data, LEVEL));
-    let filter = if compress { " /Filter /FlateDecode" } else { "" };
-    let data = packed.as_deref().unwrap_or(data);
-    let mut o = format!("<< {dict}{filter} /Length {} >>\nstream\n", data.len()).into_bytes();
+    if compress { packed_stream(dict, &packed(data)) } else { stream_as_is(dict, data) }
+}
+
+fn packed(data: &[u8]) -> Vec<u8> {
+    miniz_oxide::deflate::compress_to_vec_zlib(data, LEVEL)
+}
+
+/// A stream object of what [`packed`] gave.
+fn packed_stream(dict: &str, data: &[u8]) -> Vec<u8> {
+    stream_as_is(&format!("{dict} /Filter /FlateDecode"), data)
+}
+
+fn stream_as_is(dict: &str, data: &[u8]) -> Vec<u8> {
+    let mut o = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
     o.extend_from_slice(data);
     o.extend_from_slice(b"\nendstream");
     o
@@ -919,17 +930,24 @@ impl PdfDoc {
         self.pages.get_mut(i)
     }
 
-    /// Serializes the document. A document without pages gets one blank Letter page.
-    pub fn finish(mut self) -> Vec<u8> {
-        if self.pages.is_empty() {
-            self.add_page(612.0, 792.0);
-        }
+    /// To be asked when everything is drawn: how many different letters the host drew
+    /// ([`DrawLetter`]) the document has no room for. An empty box stands for each.
+    pub fn letters_left_out(&mut self) -> usize {
         for page in &mut self.pages {
             while page.depth > 0 {
                 page.restore();
             }
             page.write_steps(&mut self.own);
         }
+        self.own.left_out()
+    }
+
+    /// Serializes the document. A document without pages gets one blank Letter page.
+    pub fn finish(mut self) -> Vec<u8> {
+        if self.pages.is_empty() {
+            self.add_page(612.0, 792.0);
+        }
+        self.letters_left_out();
         own::forget_lines();
         // Object numbering: 1 catalog, 2 page tree, 3 info, then fonts, then per page.
         let mut used = [false; FONT_SLOTS];

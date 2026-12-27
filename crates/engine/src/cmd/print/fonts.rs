@@ -45,9 +45,14 @@ impl PrintFonts {
         self.clone()
     }
 
-    /// The names of the fonts the last print or preview was set in.
-    pub fn used(&self) -> Vec<String> {
-        self.found.lock().unwrap_or_else(PoisonError::into_inner).keys().flatten().cloned().collect()
+    /// The fonts the last print or preview was set in: their names, bold, italic.
+    pub fn used(&self) -> Vec<(String, bool, bool)> {
+        let found = self.found.lock().unwrap_or_else(PoisonError::into_inner);
+        found
+            .iter()
+            .filter_map(|(name, styles)| Some((name.as_ref()?, styles)))
+            .flat_map(|(n, s)| s.keys().map(|(b, i)| (n.clone(), *b, *i)))
+            .collect()
     }
 
     /// The host gives its own fonts.

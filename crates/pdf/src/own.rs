@@ -7,15 +7,17 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use harfrust::{BufferFlags, Direction, Script, ShapeOptions, ShapePlan, ShaperData, UnicodeBuffer};
+use harfrust::{BufferFlags, Direction, Script, ShapeOptions, ShapePlan, Shaper, ShaperData, UnicodeBuffer};
+use skrifa::charmap::Charmap;
 use skrifa::instance::{LocationRef, Size};
-use skrifa::metrics::Metrics;
+use skrifa::metrics::{GlyphMetrics, Metrics};
 use skrifa::raw::TableProvider;
 use skrifa::string::StringId;
 use skrifa::{FontRef, MetadataProvider};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::Font;
+use super::drawn::{Drawn, pixels_per_em};
 
 /// The bytes of a font file.
 pub type FontBytes = Arc<dyn AsRef<[u8]> + Send + Sync>;
@@ -50,8 +52,9 @@ pub struct LetterPicture {
     pub advance: f32,
 }
 
-/// Draws a letter (a whole cluster, e.g. a flag) that no face has; `None` when the host can't.
-pub type DrawLetter = Arc<dyn Fn(&str) -> Option<LetterPicture> + Send + Sync>;
+/// Draws a letter (a whole cluster, e.g. a flag) that no face has, with an em this many pixels high
+/// (or fewer, for one that would be too large); `None` when the host can't.
+pub type DrawLetter = Arc<dyn Fn(&str, f32) -> Option<LetterPicture> + Send + Sync>;
 
 /// A font made with [`own_font`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -64,10 +67,13 @@ impl OwnFont {
     }
 }
 
-/// A usable face and what setting text in it needs.
+/// A usable face, opened once, and what setting text in it needs.
 pub(crate) struct Face {
-    source: FaceSource,
-    shaper: ShaperData,
+    source: &'static FaceSource,
+    font: FontRef<'static>,
+    letters: Charmap<'static>,
+    widths: GlyphMetrics<'static>,
+    shaper: Shaper<'static>,
     /// The work of preparing to shape, by direction and script: most of the time a short text takes.
     plans: Mutex<Vec<(Direction, Script, Arc<ShapePlan>)>>,
     pub(crate) upem: f32,
@@ -75,7 +81,7 @@ pub(crate) struct Face {
 
 struct Chain {
     name: String,
-    faces: Vec<Arc<Face>>,
+    faces: Vec<&'static Face>,
     draw: Option<DrawLetter>,
     /// The face that has a letter, for the letters looked up so far.
     who: Mutex<HashMap<char, Option<usize>>>,
@@ -85,7 +91,7 @@ struct Chain {
 /// The same font again gets the same number, so this grows only with new fonts.
 #[derive(Default)]
 struct Known {
-    faces: Vec<Arc<Face>>,
+    faces: Vec<&'static Face>,
     chains: Vec<Arc<Chain>>,
 }
 
@@ -113,7 +119,7 @@ impl FaceSource {
 impl Face {
     /// `None` for a face that can't be put in a PDF as it is: not TrueType outlines, or one whose
     /// weight is set by a number (a variable font).
-    fn new(source: FaceSource) -> Option<Face> {
+    fn new(source: &FaceSource) -> Option<&'static Face> {
         let font = FontRef::from_index(source.bytes(), source.index).ok()?;
         let upem = f32::from(font.head().ok()?.units_per_em());
         let usable =
@@ -121,12 +127,19 @@ impl Face {
         if !usable || !font.charmap().has_map() {
             return None;
         }
-        let shaper = ShaperData::new(&font);
-        Some(Face { shaper, plans: Mutex::default(), upem, source })
-    }
-
-    pub(crate) fn font(&self) -> Option<FontRef<'_>> {
-        FontRef::from_index(self.source.bytes(), self.source.index).ok()
+        // It stays for good ([`Known`]), so it can be kept open.
+        let source: &'static FaceSource = Box::leak(Box::new(source.clone()));
+        let font = FontRef::from_index(source.bytes(), source.index).ok()?;
+        let shaper: &'static ShaperData = Box::leak(Box::new(ShaperData::new(&font)));
+        Some(Box::leak(Box::new(Face {
+            letters: font.charmap(),
+            widths: font.glyph_metrics(Size::unscaled(), LocationRef::default()),
+            shaper: shaper.shaper(&font).build(),
+            plans: Mutex::default(),
+            upem,
+            font,
+            source,
+        })))
     }
 
     pub(crate) fn file(&self) -> (&[u8], u32) {
@@ -137,25 +150,24 @@ impl Face {
         self.source.scale
     }
 
-    pub(crate) fn metrics(&self) -> Option<Metrics> {
-        Some(self.font()?.metrics(Size::unscaled(), LocationRef::default()))
+    pub(crate) fn metrics(&self) -> Metrics {
+        self.font.metrics(Size::unscaled(), LocationRef::default())
     }
 
     /// The font's name for programs, letters and digits only.
     pub(crate) fn name(&self) -> String {
-        let name = self.font().and_then(|f| Some(f.localized_strings(StringId::POSTSCRIPT_NAME).english_or_first()?.chars().collect::<String>()));
+        let name = self.font.localized_strings(StringId::POSTSCRIPT_NAME).english_or_first().map(|n| n.chars().collect::<String>());
         let name: String = name.unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(60).collect();
         if name.is_empty() { "Font".into() } else { name }
     }
 
     /// Advance of a glyph in font units.
     pub(crate) fn advance(&self, glyph: u16) -> f32 {
-        let Some(font) = self.font() else { return 0.0 };
-        font.glyph_metrics(Size::unscaled(), LocationRef::default()).advance_width(glyph.into()).unwrap_or(0.0)
+        self.widths.advance_width(glyph.into()).unwrap_or(0.0)
     }
 
     fn glyph(&self, c: char) -> Option<u16> {
-        let id = self.font()?.charmap().map(c)?;
+        let id = self.letters.map(c)?;
         u16::try_from(id.to_u32()).ok().filter(|g| *g != 0)
     }
 }
@@ -164,14 +176,14 @@ impl Face {
 /// of them has. Faces that can't be embedded are left out; `None` when no face is left.
 pub fn own_font(name: &str, faces: &[FaceSource], draw: Option<DrawLetter>) -> Option<Font> {
     let mut known = KNOWN.write().unwrap_or_else(PoisonError::into_inner);
-    let mut found: Vec<Arc<Face>> = Vec::new();
+    let mut found: Vec<&'static Face> = Vec::new();
     for source in faces {
-        let old = known.faces.iter().find(|f| f.source.same(source)).cloned();
+        let old = known.faces.iter().find(|f| f.source.same(source)).copied();
         let face = match old {
             Some(face) => face,
             None => {
-                let Some(face) = Face::new(source.clone()).map(Arc::new) else { continue };
-                known.faces.push(face.clone());
+                let Some(face) = Face::new(source) else { continue };
+                known.faces.push(face);
                 face
             }
         };
@@ -186,7 +198,7 @@ pub fn own_font(name: &str, faces: &[FaceSource], draw: Option<DrawLetter>) -> O
             (None, None) => true,
             _ => false,
         };
-        draws && c.name == name && c.faces.len() == found.len() && c.faces.iter().zip(&found).all(|(a, b)| Arc::ptr_eq(a, b))
+        draws && c.name == name && c.faces.len() == found.len() && c.faces.iter().zip(&found).all(|(a, b)| std::ptr::eq(*a, *b))
     };
     let at = match known.chains.iter().position(same) {
         Some(at) => at,
@@ -199,10 +211,14 @@ pub fn own_font(name: &str, faces: &[FaceSource], draw: Option<DrawLetter>) -> O
 }
 
 /// What is drawn for a letter.
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub(crate) enum Ink {
-    Glyph { face: Arc<Face>, glyph: u16 },
-    Picture(Arc<LetterPicture>),
+    Glyph {
+        face: &'static Face,
+        glyph: u16,
+    },
+    /// The host's picture of it ([`picture`]).
+    Picture,
 }
 
 /// A letter in its place, in 1/1000 of the text size from the start of the baseline.
@@ -226,11 +242,20 @@ pub(crate) struct Line {
 /// Most letters of text kept set: a text is measured, then written.
 const MAX_KEPT: usize = 200_000;
 
+/// Most bytes of pictures kept between measuring and writing. More are drawn again.
+const MAX_PICTURES: usize = super::drawn::MOST;
+
+/// Pictures by who draws them and how large, then by letter; `None`: the host can't draw it. Regular,
+/// bold and italic share them, as on the screen.
+pub(crate) type ByLetter<T> = HashMap<(usize, u16), HashMap<String, T>>;
+
 #[derive(Default)]
 struct Kept {
     lines: HashMap<OwnFont, HashMap<String, Arc<Line>>>,
     letters: usize,
-    pictures: HashMap<(OwnFont, String), Option<Arc<LetterPicture>>>,
+    pictures: ByLetter<Option<Arc<Drawn>>>,
+    /// Bytes of them.
+    held: usize,
 }
 
 thread_local! {
@@ -245,7 +270,42 @@ pub(crate) fn forget_lines() {
 /// Bytes that the pictures of letters take up now.
 #[cfg(test)]
 pub(crate) fn pictures_held() -> usize {
-    KEPT.with_borrow(|k| k.pictures.values().flatten().map(|p| p.rgba.len()).sum())
+    KEPT.with_borrow(|k| {
+        assert_eq!(k.held, k.pictures.values().flat_map(HashMap::values).map(|p| Drawn::bytes(p.as_deref())).sum::<usize>());
+        k.held
+    })
+}
+
+/// Who draws the letters that no face of `font` has, and how large for this text size: letters with
+/// the same key look the same.
+pub(crate) fn picture_key(font: OwnFont, size: f32) -> Option<(usize, u16)> {
+    let chain = chain(font)?;
+    Some((Arc::as_ptr(chain.draw.as_ref()?).cast::<()>() as usize, pixels_per_em(size)))
+}
+
+/// The host's picture of a letter, for text of this size.
+pub(crate) fn picture(font: OwnFont, letter: &str, size: f32) -> Option<Arc<Drawn>> {
+    let key = picture_key(font, size)?;
+    if let Some(kept) = KEPT.with_borrow(|k| k.pictures.get(&key)?.get(letter).cloned()) {
+        return kept;
+    }
+    let draw = chain(font)?.draw.clone()?;
+    let drawn = draw(letter, f32::from(key.1)).and_then(|p| Drawn::new(&p)).map(Arc::new);
+    let bytes = Drawn::bytes(drawn.as_deref());
+    KEPT.with_borrow_mut(|k| {
+        if k.held + bytes > MAX_PICTURES {
+            k.pictures.clear();
+            k.held = 0;
+        }
+        k.held += bytes;
+        k.pictures.entry(key).or_default().insert(letter.to_string(), drawn.clone());
+    });
+    drawn
+}
+
+/// The empty box of `font`: the first face's.
+pub(crate) fn empty_box(font: OwnFont) -> Option<&'static Face> {
+    chain(font)?.faces.first().copied()
 }
 
 /// Sets one line of text.
@@ -327,14 +387,14 @@ fn lay(font: OwnFont, chain: &Chain, text: &str) -> Line {
                     }
                 }
                 By::Spaces(n) => {
-                    if let Some((face, glyph)) = chain.faces.iter().find_map(|f| Some((f, f.glyph(' ')?))) {
+                    if let Some((face, glyph)) = chain.faces.iter().find_map(|f| Some((*f, f.glyph(' ')?))) {
                         let width = face.advance(glyph) * 1000.0 * face.scale() / face.upem;
-                        out.letters.push(Placed { ink: Ink::Glyph { face: face.clone(), glyph }, x: out.width, y: 0.0, text: " ".into() });
+                        out.letters.push(Placed { ink: Ink::Glyph { face, glyph }, x: out.width, y: 0.0, text: " ".into() });
                         out.width += n * width;
                     }
                 }
                 By::Nothing => {}
-                By::Missing => missing(&mut out, font, chain, piece),
+                By::Missing => missing(&mut out, font, piece),
             }
         }
     }
@@ -342,24 +402,11 @@ fn lay(font: OwnFont, chain: &Chain, text: &str) -> Line {
 }
 
 /// A letter none of the faces has: the host's drawing of it, or the first face's empty box.
-fn missing(out: &mut Line, font: OwnFont, chain: &Chain, piece: &str) {
-    let key = (font, piece.to_string());
-    let kept = KEPT.with_borrow(|k| k.pictures.get(&key).cloned());
-    let picture = kept.unwrap_or_else(|| {
-        let good = |p: &LetterPicture| {
-            let pixels = u64::from(p.width) * u64::from(p.height);
-            pixels > 0 && pixels <= 4_000_000 && p.rgba.len() as u64 == pixels * 4 && p.em >= 1.0 && super::finite(&[p.em, p.left, p.top, p.advance])
-        };
-        let picture = chain.draw.as_ref().and_then(|draw| draw(piece)).filter(good).map(Arc::new);
-        KEPT.with_borrow_mut(|k| k.pictures.insert(key, picture.clone()));
-        picture
-    });
-    let (ink, advance) = match (picture, chain.faces.first()) {
-        (Some(p), _) => {
-            let advance = p.advance * 1000.0 / p.em;
-            (Ink::Picture(p), advance)
-        }
-        (None, Some(face)) => (Ink::Glyph { face: face.clone(), glyph: 0 }, face.advance(0) * 1000.0 * face.scale() / face.upem),
+fn missing(out: &mut Line, font: OwnFont, piece: &str) {
+    // Its width in ems is the same at every size.
+    let (ink, advance) = match (picture(font, piece, 0.0), empty_box(font)) {
+        (Some(p), _) => (Ink::Picture, p.advance()),
+        (None, Some(face)) => (Ink::Glyph { face, glyph: 0 }, face.advance(0) * 1000.0 * face.scale() / face.upem),
         (None, None) => return,
     };
     out.letters.push(Placed { ink, x: out.width, y: 0.0, text: piece.to_string() });
@@ -385,9 +432,7 @@ fn visual_runs(text: &str) -> Vec<(Range<usize>, bool)> {
 }
 
 /// Sets `piece` in `face`; `ends`: it starts and it ends the text.
-fn shape(out: &mut Line, face: &Arc<Face>, piece: &str, rtl: bool, ends: (bool, bool)) {
-    let Some(font) = face.font() else { return };
-    let shaper = face.shaper.shaper(&font).build();
+fn shape(out: &mut Line, face: &'static Face, piece: &str, rtl: bool, ends: (bool, bool)) {
     let mut buffer = UnicodeBuffer::new();
     let mut flags = BufferFlags::empty();
     flags.set(BufferFlags::BEGINNING_OF_TEXT, ends.0);
@@ -403,13 +448,13 @@ fn shape(out: &mut Line, face: &Arc<Face>, piece: &str, rtl: bool, ends: (bool, 
         match plans.iter().find(|(d, s, _)| *d == direction && *s == script) {
             Some((_, _, plan)) => plan.clone(),
             None => {
-                let plan = Arc::new(ShapePlan::new(&shaper, direction, Some(script), None, &[]));
+                let plan = Arc::new(ShapePlan::new(&face.shaper, direction, Some(script), None, &[]));
                 plans.push((direction, script, plan.clone()));
                 plan
             }
         }
     };
-    let set = shaper.shape(buffer, ShapeOptions::new().plan(Some(&plan)));
+    let set = face.shaper.shape(buffer, ShapeOptions::new().plan(Some(&plan)));
     let k = 1000.0 * face.scale() / face.upem;
     let infos = set.glyph_infos();
     // Where each cluster of the text ends: at the next one's start.
@@ -437,7 +482,7 @@ fn shape(out: &mut Line, face: &Arc<Face>, piece: &str, rtl: bool, ends: (bool, 
             // Subsetting takes 16-bit numbers; a larger one can't be in a TrueType font.
             let glyph = u16::try_from(info.glyph_id).unwrap_or(0);
             out.letters.push(Placed {
-                ink: Ink::Glyph { face: face.clone(), glyph },
+                ink: Ink::Glyph { face, glyph },
                 x: out.width + pos.x_offset as f32 * k,
                 y: pos.y_offset as f32 * k - face.source.down * 1000.0 * face.scale(),
                 text: each.next().unwrap_or_default(),

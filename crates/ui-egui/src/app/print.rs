@@ -3,7 +3,7 @@ use super::{Json, SheetApp, json, now_ms, printing};
 impl SheetApp {
     /// Web: `file.exportPdf` without a path returns the PDF as base64; hand it to the browser as a download.
     pub(super) fn deliver_pdf(&mut self, result: &Json) {
-        self.say_if_cut(result, "A PDF can have 2,000 pages at most, so the pages after those were left out.");
+        self.say_left_out(result, "A PDF can have 2,000 pages at most, so the pages after those were left out.");
         if result.get("path").is_some() {
             return;
         }
@@ -15,10 +15,20 @@ impl SheetApp {
         }
     }
 
-    /// Pages past the limit are missing from this PDF or print: the person has to know.
-    fn say_if_cut(&mut self, result: &Json, words: &'static str) {
+    /// Something is missing from this PDF or print: the person has to know. `pages`: what to say when
+    /// it is pages past the limit.
+    fn say_left_out(&mut self, result: &Json, pages: &'static str) {
+        let mut words = Vec::new();
         if result.get("cut").and_then(Json::as_bool) == Some(true) {
-            self.alert(self.ui.language.tr(words).to_owned());
+            words.push(self.ui.language.tr(pages).to_owned());
+        }
+        let letters = result.get("lettersLeftOut").and_then(Json::as_u64).unwrap_or(0);
+        if letters > 0 {
+            let said = "There are more different Chinese, Japanese or other special characters here than one PDF or print can hold. Characters shown as an empty box: {n}.";
+            words.push(self.ui.language.tr(said).replace("{n}", &letters.to_string()));
+        }
+        if !words.is_empty() {
+            self.alert(words.join(" "));
         }
     }
 
@@ -86,7 +96,7 @@ impl SheetApp {
         } else {
             return Err("Printing is unavailable here; export a PDF instead.".into());
         }
-        self.say_if_cut(&pdf, "A print can have 2,000 pages at most, so the pages after those were left out.");
+        self.say_left_out(&pdf, "A print can have 2,000 pages at most, so the pages after those were left out.");
         Ok(json!({"printing": true, "bytes": len, "pending": self.services.print_native.is_some()}))
     }
 

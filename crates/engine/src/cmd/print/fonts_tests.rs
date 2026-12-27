@@ -50,8 +50,12 @@ fn each_text_is_set_in_the_hosts_font_for_it() {
     let page = page(&s, json!({}));
     assert_eq!([font_of(&page, "Dvořák"), font_of(&page, "Ελλάδα"), font_of(&page, "other")], ["named", "bold", "Helvetica"]);
     assert_eq!([font_of(&page, "A"), font_of(&page, "foot")], ["plain", "plain"]);
-    let used = s.print_fonts.used();
-    assert!(used.len() == 2 && used.iter().any(|n| n == "Missing"), "the names asked for: {used:?}");
+    let mut used = s.print_fonts.used();
+    used.sort();
+    let own = gridcraft_model::Style::default().font.name;
+    let mut wanted = [(own.clone(), false, false), (own, true, false), ("Missing".to_string(), false, false)];
+    wanted.sort();
+    assert_eq!(used, wanted, "the fonts asked for");
 }
 
 #[test]
@@ -74,6 +78,36 @@ fn hidden_rows_and_columns_draw_no_gridlines() {
     let lines = page.steps().iter().filter(|s| matches!(s, Step::Line { .. })).count();
     assert_eq!(font_of(&page, "end"), "Helvetica");
     assert_eq!(lines, 6, "around two columns and two rows");
+}
+
+/// A letter the PDF has no room for is an empty box, and the answer says how many there are.
+#[test]
+fn a_print_says_when_letters_were_left_out() {
+    let mut s = session();
+    let draw: pdf::DrawLetter = Arc::new(|letter, _| {
+        let mut n = letter.chars().next()? as u32;
+        // Nothing to pack: a megabyte each.
+        let mut noise = || {
+            n ^= n << 13;
+            n ^= n >> 17;
+            n ^= n << 5;
+            n as u8
+        };
+        let rgba = (0..4 * 512 * 512).map(|_| noise()).collect();
+        Some(pdf::LetterPicture { width: 512, height: 512, rgba, colour: true, em: 512.0, left: 0.0, top: 512.0, advance: 512.0 })
+    });
+    s.print_fonts = PrintFonts::new(move |_| {
+        let face = FaceSource { data: Arc::new(epaint_default_fonts::UBUNTU_LIGHT), index: 0, scale: 1.0, down: 0.0 };
+        own_font("draws", &[face], Some(draw.clone()))
+    });
+    let mut fill = |from: u32, to: u32| {
+        let rows: Vec<Vec<String>> = (from..to).map(|n| vec![char::from_u32(0x4E00 + n).unwrap().to_string()]).collect();
+        s.execute("range.setValues", json!({"range": "A1", "values": rows})).unwrap();
+        ["file.exportPdf", "file.print"].map(|id| s.execute(id, json!({})).unwrap()["lettersLeftOut"].as_u64().unwrap())
+    };
+    assert_eq!(fill(0, 5), [0, 0]);
+    let [pdf, print] = fill(0, 40);
+    assert!(pdf == print && (5..15).contains(&pdf), "{pdf} of 40 megabytes");
 }
 
 #[test]

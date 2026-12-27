@@ -29,6 +29,7 @@ pub struct PrintJob {
     cut: bool,
     wants_past_limit: bool,
     own_fonts: bool,
+    letters_left_out: usize,
     file: String,
     path: String,
     date: String,
@@ -79,6 +80,7 @@ impl PrintJob {
             cut,
             wants_past_limit: opts.pages.as_ref().is_none_or(|chosen| chosen.iter().any(|(_, last)| *last > all_pages)),
             own_fonts: opts.fonts.is_own(),
+            letters_left_out: 0,
             file: file.to_string(),
             path: path.to_string(),
             date,
@@ -107,6 +109,11 @@ impl PrintJob {
     /// everything was asked for or some of the chosen pages are among them.
     pub(super) fn leaves_out(&self) -> bool {
         self.cut && self.wants_past_limit
+    }
+
+    /// How many different letters the PDF made last has an empty box for: it had no room for more.
+    pub(super) fn letters_left_out(&self) -> usize {
+        self.letters_left_out
     }
 
     /// Width and height in points of page `i` (0-based, among the pages printed).
@@ -166,6 +173,7 @@ impl PrintJob {
             }
         }
         let n = doc.page_count();
+        self.letters_left_out = doc.letters_left_out();
         (doc.finish(), n)
     }
 

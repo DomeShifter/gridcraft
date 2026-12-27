@@ -50,14 +50,33 @@ static WEB_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 /// Adds one face of a font family the host fetched (e.g. a free look-alike served as "Arial"):
 /// from the next frame, cells set in `family` use it. Bold and italic pick the face as the roles do.
 pub fn add_web_face(family: &str, bold: bool, italic: bool, data: Vec<u8>) {
-    let path = format!("web:{family}:{}{}", if bold { "b" } else { "" }, if italic { "i" } else { "" });
-    let face = Face { family: family.to_string(), names: vec![family.to_string()], path: PathBuf::from(&path), index: 0, weight: if bold { 700.0 } else { 400.0 }, italic };
+    let path = web_path(family, bold, italic);
+    let face = Face {
+        family: family.to_string(),
+        names: vec![family.to_string()],
+        path: PathBuf::from(&path),
+        index: 0,
+        weight: if bold { 700.0 } else { 400.0 },
+        italic,
+    };
     if let Ok(mut w) = web_faces().write() {
         w.0.retain(|f| f.path != face.path);
         w.0.push(face);
         w.1.insert(path, data.into());
     }
     WEB_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn web_path(family: &str, bold: bool, italic: bool) -> String {
+    format!("web:{family}:{}{}", if bold { "b" } else { "" }, if italic { "i" } else { "" })
+}
+
+/// Whether cells of `family` are drawn, with these `fonts`, in the very face [`add_web_face`] added
+/// for this weight and slant, not in another one of the family.
+pub fn has_web_face(fonts: &egui::FontDefinitions, family: &str, bold: bool, italic: bool) -> bool {
+    let key = format!("fnt-src:{}:0", web_path(family, bold, italic));
+    let role = role_key(family, bold, italic);
+    is_bound(&role) && fonts.families.get(&egui::FontFamily::Name(role.into())).is_some_and(|chain| chain.contains(&key))
 }
 
 static KEPT: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
@@ -479,6 +498,33 @@ mod tests {
         assert_eq!(role_key("Segoe UI", true, false), "fnt:Segoe UI:bn");
         assert_eq!(role_key("Segoe UI", false, true), "fnt:Segoe UI:ni");
         assert_eq!(role_key("Segoe UI", true, true), "fnt:Segoe UI:bi");
+    }
+
+    /// Bold that only looks bold by name, because the family has no such face, isn't it.
+    #[test]
+    fn a_web_face_is_told_from_the_one_that_stands_in_for_it() {
+        let _lock = TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let before = bound_families();
+        let mut fonts = egui::FontDefinitions::default();
+        for key in ["fnt-src:web:Told::0", "fnt-src:web:Told:b:0"] {
+            fonts.font_data.insert(key.into(), std::sync::Arc::new(egui::FontData::from_static(epaint_default_fonts::UBUNTU_LIGHT)));
+        }
+        let face = |bold: bool| Face {
+            family: "Told".into(),
+            names: vec![],
+            path: web_path("Told", bold, false).into(),
+            index: 0,
+            weight: if bold { 700.0 } else { 400.0 },
+            italic: false,
+        };
+        let has = |f: &egui::FontDefinitions| [has_web_face(f, "Told", false, false), has_web_face(f, "Told", true, false)];
+        let keys = bind_faces(&mut fonts, "Told", &[face(false)]);
+        assert_eq!(has(&fonts), [false, false], "not until the screen names it");
+        set_bound(keys);
+        assert_eq!(has(&fonts), [true, false]);
+        bind_faces(&mut fonts, "Told", &[face(false), face(true)]);
+        assert_eq!(has(&fonts), [true, true]);
+        set_bound(before);
     }
 
     #[test]

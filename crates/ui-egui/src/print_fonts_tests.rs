@@ -91,3 +91,39 @@ fn left_out_pages_are_said_and_a_held_print_runs_later() {
         assert!(app.message.take().is_some_and(|m| m.1.contains("2,000 pages")), "{id}");
     }
 }
+
+/// Letters the PDF has no room for are said too, with how many they are.
+#[test]
+fn left_out_letters_are_said() {
+    use gridcraft_engine::cmd::print::pdf::{DrawLetter, LetterPicture};
+    let (ctx, mut app) = with_fonts();
+    let draw: DrawLetter = std::sync::Arc::new(|letter, _| {
+        let mut n = letter.chars().next()? as u32;
+        // Nothing to pack: a megabyte each.
+        let noise = std::iter::repeat_with(|| {
+            n ^= n << 13;
+            n ^= n >> 17;
+            n ^= n << 5;
+            n as u8
+        });
+        let rgba = noise.take(4 * 512 * 512).collect();
+        Some(LetterPicture { width: 512, height: 512, rgba, colour: true, em: 512.0, left: 0.0, top: 512.0, advance: 512.0 })
+    });
+    app.session.print_fonts = super::of_screen(&ctx, Some(draw));
+    app.services.download = Some(Box::new(|_, _| {}));
+    app.services.print = Some(Box::new(|_| {}));
+    let said = |app: &mut SheetApp, count: u32| {
+        let rows: Vec<Vec<String>> = (0..count).map(|n| vec![char::from_u32(0x4E00 + n).unwrap().to_string()]).collect();
+        app.session.execute("range.setValues", json!({"range": "A1", "values": rows})).unwrap();
+        ["file.exportPdf", "file.print"].map(|id| {
+            app.run_or_alert(id, json!({}));
+            app.message.take().map(|m| m.1)
+        })
+    };
+    assert_eq!(said(&mut app, 3), [None, None]);
+    for words in said(&mut app, 40) {
+        let words = words.unwrap();
+        let count: u32 = words.trim_end_matches('.').rsplit(' ').next().unwrap().parse().unwrap();
+        assert!(words.contains("shown as an empty box") && (5..15).contains(&count), "{words}");
+    }
+}
