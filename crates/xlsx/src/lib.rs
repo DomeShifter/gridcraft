@@ -49,7 +49,10 @@ use gridcraft_core::DateSystem;
 use gridcraft_model::Workbook;
 
 pub use crypto::{DecryptError, check_encryption, decrypt};
-pub use csv::{MAX_CSV_BYTES, decode_text, read_csv, read_csv_with_report, text_date_form, text_file_spaces, write_csv, write_csv_limited};
+pub use csv::{
+    MAX_CSV_BYTES, decode_text, plain_form, read_csv, read_csv_with_report, text_date_form, text_file_own, text_file_spaces, text_file_spelling,
+    write_csv, write_csv_limited,
+};
 pub use ods::read_ods;
 pub use package::MAX_PART;
 pub use passthrough::rebase_links;
@@ -252,10 +255,10 @@ pub struct CsvOptions {
     /// Refuse (with [`IoError::TooLarge`], while reading) a file whose used range, from its first to
     /// its last non-empty cell, would pass this many cells; `None` for no limit.
     pub max_used_cells: Option<u64>,
-    /// How the file will be written back: the text of a value under a number format code. With it a field becomes a
-    /// number, a date, a time, a boolean or an error only when that gives the field's very text, and a number gets the
-    /// format that does (`1.50` is `0.00`); else it stays the text it is, so no field is ever rewritten. `None`:
-    /// everything typed input knows is read.
+    /// How the file will be written back: the text of a value under a number format code. With it a number gets the
+    /// format that gives the field's very text (`1.50` is `0.00`), or one that remembers the text (`text_file_spelling`),
+    /// and codes such as `007` stay text. A date, a boolean or an error is read only when it gives the field's text.
+    /// `None`: everything typed input knows is read.
     pub written_back: Option<fn(&gridcraft_core::Value, &str, DateSystem) -> String>,
 }
 

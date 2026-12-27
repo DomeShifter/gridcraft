@@ -64,7 +64,8 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
     }
     let same_doc = s.doc()?.uid == clip.doc_uid;
     let cut_move = clip.cut && same_doc && what == What::All;
-    let src_wb = clip.wb.clone();
+    let plain = if same_doc { None } else { super::without_text_file_forms(&clip.wb).map(std::sync::Arc::new) };
+    let src_wb = plain.unwrap_or_else(|| clip.wb.clone());
     let Some(src_sheet) = src_wb.sheet(clip.sheet) else { return Err(EngineError::Other("The copied sheet no longer exists.".into())) };
     let src_sheet_name = src_sheet.name.clone();
     edit(s, |cx| {
@@ -308,6 +309,9 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
                                 new.value = Value::Empty;
                             }
                         }
+                    }
+                    if new.formula.is_some() && (link || matches!(what, What::Formulas)) {
+                        new.style = super::formula_style(&mut cx.wb, dest_sheet, dest, new.style);
                     }
                     match what {
                         What::Comments => {

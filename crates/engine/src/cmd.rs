@@ -474,6 +474,9 @@ pub(crate) fn commit<R>(d: &mut DocState, measure: Option<&TextWidth>, f: impl F
     if !structural {
         check_arrays(&d.wb, &wb)?;
     }
+    if !structural {
+        edit::show_written_numbers(&d.wb, &mut wb);
+    }
     if wb.calc.precision_as_displayed {
         round_edited_as_displayed(&d.wb, &mut wb, &mut changed, structural);
     }

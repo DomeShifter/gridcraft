@@ -201,6 +201,13 @@ pub fn fill_except(
             writes.push((*t, if cell.is_blank() { None } else { Some(cell) }));
         }
     }
+    if mode == FillMode::ValuesOnly {
+        for (c, cell) in &mut writes {
+            if let Some(cell) = cell.as_mut().filter(|cell| cell.formula.is_some()) {
+                cell.style = crate::cmd::edit::formula_style(&mut cx.wb, sheet, *c, cell.style);
+            }
+        }
+    }
     let sh = cx.sheet_mut(sheet)?;
     for (c, cell) in &writes {
         match cell {

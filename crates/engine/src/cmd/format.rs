@@ -883,7 +883,7 @@ fn set_fmt(s: &mut Session, p: &Json, code: &str) -> Result<Json> {
 
 /// Adds or removes one decimal place in the number format (Increase/Decrease Decimal).
 pub fn adjust_decimals(code: &str, value: &gridcraft_core::Value, delta: i32) -> String {
-    if let Some((own, ..)) = gridcraft_xlsx::text_file_spaces(code) {
+    if let Some(own) = gridcraft_xlsx::text_file_own(code) {
         return adjust_decimals(&own, value, delta);
     }
     if code == "General" {

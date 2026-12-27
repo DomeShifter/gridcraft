@@ -23,8 +23,8 @@ pub(crate) fn is_formula_input(input: &str) -> bool {
 /// format, before parsing. Errors when the formula can't be parsed.
 pub(crate) fn input_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gridcraft_model::Workbook) -> Result<Option<Cell>> {
     let mut style = wb.sheet(sheet).map(|sh| sh.style_id(at)).unwrap_or_default();
-    // The spaces around a number of a text file go with that number.
-    if let Some((own, ..)) = gridcraft_xlsx::text_file_spaces(wb.styles.get(style).num_fmt.as_str()) {
+    // The spaces around a number of a text file, and how it is written there, go with that number.
+    if let Some(own) = gridcraft_xlsx::text_file_own(wb.styles.get(style).num_fmt.as_str()) {
         style = wb.styles.derive(style, |s| s.num_fmt = gridcraft_model::NumFmt::new(&own));
     }
     if input.is_empty() {
@@ -40,6 +40,7 @@ pub(crate) fn input_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gri
         return Err(EngineError::Other(PY_FORMULA.into()));
     }
     if is_formula {
+        style = formula_style(wb, sheet, at, style);
         let body = input.strip_prefix('=').unwrap_or(input);
         let expr = wb.name_call_case(parse_typed_formula(body)?);
         check_arg_counts(&expr)?;
@@ -80,10 +81,17 @@ pub(crate) fn input_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gri
     {
         parsed.value = Value::Number(n / 100.0);
     }
-    let mut style = style;
+    if wb.csv_date.is_some() && input.trim().len() > 15 && input.trim().bytes().all(|b| b.is_ascii_digit()) {
+        // An account number, as the file's own are: a number would lose its last digits.
+        return Ok(Some(Cell { value: Value::text(input), formula: None, style, py: None }));
+    }
     if let Some(code) = parsed.format {
         let cur = wb.styles.get(style).num_fmt.as_str().to_string();
-        if cur == "General" {
+        // In a text file the format only says how the field was written: a date, a percentage or an amount of money typed
+        // over `1.50` is what it is.
+        let other_kind = wb.csv_date.is_some()
+            && (crate::display::parsed(code).is_date() && !crate::display::parsed(&cur).is_date() || code.contains(['%', '$']) && digits_only(&cur));
+        if cur == "General" || other_kind {
             let own = text_file_date(wb, sheet, at, code, Some(&parsed.value));
             style = wb.styles.derive(style, |s| s.num_fmt = gridcraft_model::NumFmt::new(own.as_deref().unwrap_or(code)));
         }
@@ -95,7 +103,12 @@ pub(crate) fn input_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gri
         let old = wb.styles.get(style).num_fmt.as_str();
         let power = old.contains("e+") || old.contains("e-") || old.contains("E+") || old.contains("E-");
         let other = power && !input.contains(['e', 'E']) || crate::display::every_digit(n, old).is_some();
-        match text_file_format(n, if other { "General" } else { old }, wb.date_system) {
+        let mut form = text_file_format(n, if other { "General" } else { old }, wb.date_system);
+        // Another fraction than the old one: in its own form.
+        if let Some(own) = parsed.format.filter(|own| own.contains('/') && old.contains('/') && form.as_deref() == Some("General")) {
+            form = text_file_format(n, own, wb.date_system);
+        }
+        match form {
             Some(code) if code != wb.styles.get(style).num_fmt.as_str() => {
                 style = wb.styles.derive(style, |s| s.num_fmt = gridcraft_model::NumFmt::new(&code))
             }
@@ -142,6 +155,116 @@ fn text_file_date(wb: &gridcraft_model::Workbook, sheet: usize, at: CellRef, cod
     Some(format!("{date} {}", if seconds { "hh:mm:ss" } else { "hh:mm" }))
 }
 
+/// Whether a format gives digits only (`0.00`, `#,##0`, `# ?/?`, `# ??/16`, `0.0e-00`): no unit, date or words.
+fn digits_only(code: &str) -> bool {
+    code != "General" && code.bytes().all(|b| b"0#?,./ ()-;+eE".contains(&b) || b.is_ascii_digit() && code.contains('/'))
+}
+
+/// The format that a formula, a word or an empty cell has in place of a number of a text file: General where the old one only said
+/// how many digits stood there (a third over `1.50` isn't `0.33`). A unit stays, and so does a format that hides digits of
+/// the old number: that one a person chose.
+pub(crate) fn formula_style(wb: &mut gridcraft_model::Workbook, sheet: usize, at: CellRef, style: StyleId) -> StyleId {
+    let old = wb.sheet(sheet).and_then(|sh| sh.cell(at)).cloned();
+    old.map_or(style, |old| after_number(wb, &old, style))
+}
+
+fn after_number(wb: &mut gridcraft_model::Workbook, old: &Cell, style: StyleId) -> StyleId {
+    if wb.csv_date.is_none() || old.formula.is_some() || old.py.is_some() {
+        return style;
+    }
+    let Value::Number(n) = old.value else { return style };
+    let bare = |style: StyleId| {
+        let code = wb.styles.get(style).num_fmt.as_str();
+        gridcraft_xlsx::text_file_own(code).unwrap_or_else(|| code.to_string())
+    };
+    let code = bare(old.style);
+    if bare(style) != code {
+        return style;
+    }
+    let given = digits_only(&code) && text_file_format(n, &code, wb.date_system).as_ref() == Some(&code);
+    let own = if given { "General" } else { code.as_str() };
+    wb.styles.derive(style, |s| s.num_fmt = gridcraft_model::NumFmt::new(own))
+}
+
+/// A text file keeps what is shown, so a number that an edit wrote into a cell is shown whole, whichever command wrote it
+/// (`2.555` pasted as a value over `1.50`): see [`text_file_format`]. A number that a cell of `old` already showed that way
+/// was only moved or copied, with a format that a person chose, and stays.
+pub(crate) fn show_written_numbers(old: &gridcraft_model::Workbook, wb: &mut gridcraft_model::Workbook) {
+    if wb.csv_date.is_none() {
+        return;
+    }
+    let mut writes: Vec<(usize, CellRef, StyleId, String, Option<u64>)> = Vec::new();
+    for si in 0..wb.sheets.len() {
+        let Some(after) = wb.sheets.get(si).cloned() else { continue };
+        let Some(before) = old.sheet_index(&after.name).and_then(|i| old.sheets.get(i)) else { continue };
+        if std::sync::Arc::ptr_eq(before, &after) {
+            continue;
+        }
+        for c in before.cells.diff(&after.cells) {
+            let Some(cell) = after.cell(c) else { continue };
+            let was = before.cell(c);
+            let code = wb.styles.get(cell.style).num_fmt.as_str().to_string();
+            let bare = gridcraft_xlsx::text_file_own(&code);
+            if cell.formula.is_some() || cell.py.is_some() {
+                // Its result can be a word, which would show what the format holds.
+                if let Some(own) = bare {
+                    writes.push((si, c, cell.style, own, None));
+                }
+                continue;
+            }
+            let same = was.is_some_and(|was| was.formula.is_none() && was.value == cell.value);
+            if same && (bare.is_none() || matches!(cell.value, Value::Number(_))) {
+                continue;
+            }
+            let (own, moved) = match cell.value {
+                Value::Number(n) => {
+                    // What a text file has around or for a number goes with that number.
+                    let form = bare.unwrap_or_else(|| code.clone());
+                    (text_file_format(n, &form, wb.date_system).unwrap_or(form), Some(n.to_bits()))
+                }
+                _ => {
+                    let style = was.map_or(cell.style, |was| after_number(wb, was, cell.style));
+                    let own = wb.styles.get(style).num_fmt.as_str();
+                    (gridcraft_xlsx::text_file_own(own).unwrap_or_else(|| own.to_string()), None)
+                }
+            };
+            if own != code {
+                writes.push((si, c, cell.style, own, moved));
+            }
+        }
+    }
+    if writes.iter().any(|w| w.4.is_some()) {
+        let shown: std::collections::HashSet<(u64, &str)> = old
+            .sheets
+            .iter()
+            .flat_map(|sh| sh.cells.iter())
+            .filter_map(|(_, cell)| match cell.value {
+                Value::Number(n) => Some((n.to_bits(), old.styles.get(cell.style).num_fmt.as_str())),
+                _ => None,
+            })
+            .collect();
+        writes.retain(|(_, _, style, _, moved)| moved.is_none_or(|n| !shown.contains(&(n, wb.styles.get(*style).num_fmt.as_str()))));
+    }
+    for (si, c, style, own, _) in writes {
+        let style = wb.styles.derive(style, |s| s.num_fmt = gridcraft_model::NumFmt::new(&own));
+        if let Some(cell) = wb.sheet_mut(si).and_then(|sh| sh.cells.get_mut(c)) {
+            cell.style = style;
+        }
+    }
+}
+
+/// `wb` read from a text file, for a place that isn't one: without what its formats hold of how that file writes a number.
+/// `None` when they hold nothing.
+pub(crate) fn without_text_file_forms(wb: &gridcraft_model::Workbook) -> Option<gridcraft_model::Workbook> {
+    let holds = |style: &gridcraft_model::Style| gridcraft_xlsx::text_file_own(style.num_fmt.as_str()).is_some();
+    if wb.csv_date.is_none() || !wb.styles.iter().any(|(_, style)| holds(style)) {
+        return None;
+    }
+    let mut plain = wb.clone();
+    plain.styles.change_number_formats(gridcraft_xlsx::text_file_own);
+    Some(plain)
+}
+
 /// The format a typed number gets in a workbook read from a text file, which keeps only what is shown: `code` when that
 /// shows the whole number, else the same with more decimals (2.555 typed over `1.50`), else General. A time gets seconds
 /// and three decimals of them when it has them; `None` when it has more, and only the text itself keeps them.
@@ -162,8 +285,16 @@ fn text_file_format(n: f64, code: &str, sys: gridcraft_core::DateSystem) -> Opti
     // Whether it is read back as another number; a format that doesn't show a number at all is somebody's own.
     let loses = |code: &str| {
         let shown = crate::display::text_file_text(&Value::Number(n), code, sys);
-        matches!(gridcraft_core::parse::parse_input(&shown, sys).value, Value::Number(m) if (m - n).abs() > n.abs() * 1e-14)
+        // Text in the file: a fraction shorter than its format, which has spaces in and around it, and a whole number of
+        // more than 15 digits, with commas (`1,000`) or without decimals (`12%`).
+        let whole = shown.split('.').next().unwrap_or_default().bytes().filter(u8::is_ascii_digit).count();
+        code.contains('/') && (shown.trim() != shown || shown.contains("  "))
+            || whole > 15 && !shown.contains(['e', 'E']) && (shown.contains(',') || !shown.contains('.') || shown.ends_with('.'))
+            || matches!(gridcraft_core::parse::parse_input(&shown, sys).value, Value::Number(m) if (m - n).abs() > n.abs() * 1e-14)
     };
+    if code == "General" {
+        return Some(gridcraft_xlsx::plain_form(n).into());
+    }
     let mut own = code.to_string();
     for _ in 0..15 {
         if !loses(&own) {
@@ -174,7 +305,7 @@ fn text_file_format(n: f64, code: &str, sys: gridcraft_core::DateSystem) -> Opti
         }
         own = crate::cmd::format::adjust_decimals(&own, &Value::Number(n), 1);
     }
-    Some("General".into())
+    Some(gridcraft_xlsx::plain_form(n).into())
 }
 
 /// Like [`input_to_cell`] for what a person types into a cell: a formula that can't be entered
