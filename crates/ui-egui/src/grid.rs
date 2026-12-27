@@ -247,6 +247,8 @@ pub struct GridState {
     /// active sheet's rules, kept the same way: they are read from that sheet's cells alone.
     pub(crate) cf: Option<(std::sync::Weak<Sheet>, CfCache)>,
     pub drag: Drag,
+    /// Whether the cells had the keyboard when they were last drawn.
+    pub(crate) has_keys: bool,
     pub ensure_visible: bool,
     /// With `ensure_visible`: scroll to the moving end of the selection instead of the active cell
     /// (Shift/Ctrl+Shift+arrows keep the active cell on the anchor while the far corner moves).

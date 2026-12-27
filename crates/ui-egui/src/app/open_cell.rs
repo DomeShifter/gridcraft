@@ -227,7 +227,9 @@ impl SheetApp {
         if let Some(why) = self.session.locked_cell_message(sheet, ed.cell) {
             return Some(why);
         }
-        if ed.python || !ed.text.starts_with('=') {
+        // In a cell of plain text a "=" begins no formula, as when Enter is pressed.
+        let plain = d.wb.sheet(sheet).is_some_and(|sh| d.wb.styles.get(sh.style_id(ed.cell)).num_fmt.as_str() == "@");
+        if ed.python || plain || !ed.text.starts_with('=') {
             return None;
         }
         match formula_locale::canonical(&ed.text, ed.locale, &d.wb, sheet, ed.cell) {
@@ -377,32 +379,4 @@ fn type_letter(ed: &mut crate::editor::EditState, e: &egui::Event) {
             ed.insert_at_caret("");
         }
     }
-}
-
-/// Letters typed in the same frame as a press outside the box, before it: the box loses the focus
-/// to the press before it reads them, so they go in here (a fast typist's last letters were lost).
-pub(crate) fn letters_before_press(app: &mut SheetApp, ui: &egui::Ui, id: egui::Id) {
-    if app.message.is_some() || app.dialog.is_some() || ui.ctx().memory(|m| m.focused()) != Some(id) {
-        return;
-    }
-    let field = ui.ctx().read_response(id).map(|r| r.interact_rect);
-    let Some(ed) = app.editor.as_mut().filter(|ed| !ed.python) else { return };
-    let Some(press) = ui.input(|i| {
-        i.events.iter().position(|e| matches!(e, egui::Event::PointerButton { pressed: true, pos, .. } if !field.is_some_and(|f| f.contains(*pos))))
-    }) else {
-        return;
-    };
-    let before: Vec<egui::Event> = ui.ctx().input_mut(|i| {
-        let (letters, rest): (Vec<egui::Event>, Vec<egui::Event>) = i.events.drain(..press).partition(is_letter);
-        i.events.splice(0..0, rest).for_each(drop);
-        letters
-    });
-    if before.is_empty() {
-        return;
-    }
-    for e in &before {
-        type_letter(ed, e);
-    }
-    // The press goes where it was made: the box doesn't take the focus back.
-    ed.request_focus = false;
 }

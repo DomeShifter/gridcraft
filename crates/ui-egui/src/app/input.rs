@@ -1,8 +1,47 @@
 use super::{SheetApp, control};
 
+/// See [`SheetApp::hold_click`].
+pub(crate) struct HeldClick {
+    viewport: egui::ViewportId,
+    /// The pass that got the keys before it, and how many events those were.
+    pass: u64,
+    after: usize,
+    events: Vec<egui::Event>,
+    modifiers: egui::Modifiers,
+}
+
 impl SheetApp {
-    /// Records capture geometry from the fresh raw frame, then offers exactly one pending synthetic batch and tracks whether it was applied.
+    /// Keys and a click that reach a busy page in one frame count in the order they were made. A
+    /// button, a tab or a cell acts on its click before the open cell's box reads the keys: the
+    /// letters were lost, or began an edit in the cell clicked on (StarSheets card 674). So with a
+    /// cell open, or the cells having the keyboard, the press and all that came after it wait for
+    /// the next frame.
+    fn hold_click(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        use egui::Event;
+        let pass = ctx.cumulative_pass_nr();
+        if let Some(held) = self.held_click.take_if(|h| h.viewport == raw.viewport_id) {
+            // eframe gives the same input again when no pass took it: the keys still stand first.
+            let at = if held.pass == pass { held.after.min(raw.events.len()) } else { 0 };
+            raw.events.splice(at..at, held.events);
+            raw.modifiers = held.modifiers;
+        }
+        // Keys the last pass left for this one stand before all of these.
+        let ahead = !self.typed_ahead.1.is_empty() && self.typed_ahead.0 + 1 == pass;
+        if self.held_click.is_some() || !(ahead || self.editor.is_some() || self.grid.has_keys) {
+            return;
+        }
+        let is_key = |e: &Event| matches!(e, Event::Text(_) | Event::Paste(_) | Event::Ime(_) | Event::Key { pressed: true, .. });
+        let from = if ahead { 0 } else { raw.events.iter().position(is_key).unwrap_or(raw.events.len()) };
+        let Some(press) = raw.events[from..].iter().position(|e| matches!(e, Event::PointerButton { pressed: true, .. })) else { return };
+        let after = from + press;
+        let events = raw.events.split_off(after);
+        self.held_click = Some(HeldClick { viewport: raw.viewport_id, pass, after, events, modifiers: raw.modifiers });
+        ctx.request_repaint();
+    }
+
+    /// The host calls it before anything else reads the input. Holds a click back that keys stand before, records capture geometry from the fresh raw frame, then offers exactly one pending synthetic batch and tracks whether it was applied.
     pub fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.hold_click(ctx, raw);
         // Capture geometry from this frame's real input before any synthetic event is added. This
         // runs on every native frame, including hidden/minimized logic-only ticks, so a resize,
         // DPI/zoom change, Wayland frame without `inner_rect`, or minimize/restore is recorded

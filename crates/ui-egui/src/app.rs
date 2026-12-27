@@ -18,7 +18,7 @@ mod editing;
 pub(crate) use editing::{DRAFT_CODE_HIDDEN, DRAFT_SHEET_GONE};
 mod files;
 pub(crate) mod fonts;
-mod input;
+pub(crate) mod input;
 mod keys;
 pub(crate) mod open_cell;
 mod prefs;
@@ -50,6 +50,7 @@ impl SheetApp {
             held_editor: None,
             for_open_cell: Vec::new(),
             paste_asked: None,
+            held_click: None,
             synthetic: Default::default(),
             synthetic_pending: false,
             synthetic_injected_at_pass: None,

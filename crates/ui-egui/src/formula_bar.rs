@@ -589,7 +589,6 @@ pub fn editor_widget(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, font: 
     }
     // The box being typed in; the bar while the edited sheet isn't the one shown.
     let typed_in = ed.python || ed.from_formula_bar == (id == bar) || (id == bar && shown != Some((ed.doc, ed.sheet)));
-    open_cell::letters_before_press(app, ui, id);
     let given = if typed_in { open_cell::give_events(app, ui, id) } else { Vec::new() };
     let info = editor_field(app, ui, id, font, multiline, width, max_height);
     open_cell::take_back(ui, &given);

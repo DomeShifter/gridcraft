@@ -187,3 +187,68 @@ fn entering_and_the_next_letter_in_one_frame() {
         assert_eq!(filled(&h), want, "{key:?}");
     }
 }
+
+/// One frame as a host gives it: the app sees the raw input first.
+fn hosts_frame(h: &mut Harness) {
+    let (ctx, mut raw) = (h.ctx.clone(), std::mem::take(h.input_mut()));
+    h.state_mut().raw_input_hook(&ctx, &mut raw);
+    *h.input_mut() = raw;
+    h.step();
+}
+
+/// Letters, Enter, letters and a whole click on another cell, all in one frame.
+#[test]
+fn keys_and_a_click_in_one_frame_count_in_their_order() {
+    let mut h = harness();
+    let cells = h.state().grid.cells_rect.unwrap();
+    let pos = cells.min + egui::vec2(300.0, 200.0);
+    let events = |h: &mut Harness| {
+        h.input_mut().events.extend([Event::PointerMoved(pos), Event::Text("a".into()), Event::Text("b".into())]);
+        h.input_mut().events.extend(press(Key::Enter));
+        h.input_mut().events.push(Event::Text("c".into()));
+        for pressed in [true, false] {
+            h.input_mut().events.push(Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+    };
+    events(&mut h);
+    for _ in 0..5 {
+        hosts_frame(&mut h);
+    }
+    assert_eq!(filled(&h), "B2=ab B3=c");
+    assert!(h.state().editor.is_none(), "the click entered the second");
+    assert!(!["B2", "B3", "B4"].contains(&active(&h).as_str()), "and went where it was made: {}", active(&h));
+}
+
+/// Input that no pass took is given again with what came since: the held click stays between them.
+#[test]
+fn a_held_click_keeps_its_place_in_input_given_twice() {
+    let mut h = harness();
+    let ctx = h.ctx.clone();
+    let click = |pressed| Event::PointerButton {
+        pos: egui::pos2(400.0, 400.0),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::SHIFT,
+    };
+    let mut raw = egui::RawInput {
+        events: vec![Event::Text("a".into()), click(true), click(false)],
+        modifiers: Modifiers::SHIFT,
+        ..Default::default()
+    };
+    h.state_mut().raw_input_hook(&ctx, &mut raw);
+    assert_eq!(raw.events, [Event::Text("a".into())]);
+    raw.events.push(Event::Text("b".into()));
+    raw.modifiers = Modifiers::NONE;
+    h.state_mut().raw_input_hook(&ctx, &mut raw);
+    assert_eq!(raw.events, [Event::Text("a".into())]);
+    h.step();
+    let mut next = egui::RawInput::default();
+    h.state_mut().raw_input_hook(&ctx, &mut next);
+    assert_eq!(next.events, [click(true), click(false), Event::Text("b".into())]);
+    assert_eq!(next.modifiers, Modifiers::SHIFT, "Shift was down for the click");
+}

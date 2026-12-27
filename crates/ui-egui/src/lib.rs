@@ -353,6 +353,8 @@ pub struct SheetApp {
     pub(crate) for_open_cell: Vec<egui::Event>,
     /// Where Paste was chosen, while the system clipboard's answer is awaited.
     pub(crate) paste_asked: Option<app::open_cell::PastePlace>,
+    /// A click that came in one frame with keys pressed before it: it waits a frame (`app/input.rs`).
+    pub(crate) held_click: Option<app::input::HeldClick>,
     /// Synthetic input from agents, one batch per step (drags need several steps).
     pub synthetic: std::collections::VecDeque<Vec<egui::Event>>,
     /// The front synthetic batch was injected into `RawInput` but no `ui` pass has applied it
