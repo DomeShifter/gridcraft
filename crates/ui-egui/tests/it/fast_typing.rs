@@ -249,3 +249,93 @@ fn a_held_click_keeps_its_place_in_input_given_twice() {
     h.state_mut().raw_input_hook(&ctx, &mut next);
     assert_eq!(next.events, [click(true), click(false), Event::ModifiersChanged(Modifiers::NONE), Event::Text("b".into())]);
 }
+
+fn click_at(pos: egui::Pos2) -> [Event; 3] {
+    let button = |pressed| Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    [Event::PointerMoved(pos), button(true), button(false)]
+}
+
+/// Where a click on a cell away from B2 goes, and that cell.
+fn a_cell_to_click() -> (egui::Pos2, String) {
+    let mut h = harness();
+    let pos = h.state().grid.cells_rect.unwrap().min + egui::vec2(300.0, 200.0);
+    h.input_mut().events.extend(click_at(pos));
+    (0..4).for_each(|_| hosts_frame(&mut h));
+    (pos, active(&h))
+}
+
+/// "a", a whole click and "7" in one frame, then "5" and Enter: the click's cell gets 75.
+#[test]
+fn a_letter_after_a_click_in_the_same_frame_goes_to_the_clicked_cell() {
+    let (pos, cell) = a_cell_to_click();
+    for first in [vec![Event::Text("a".into())], [vec![Event::Text("a".into())], press(Key::Enter).to_vec()].concat(), vec![]] {
+        let mut h = harness();
+        h.input_mut().events.extend(first.clone());
+        h.input_mut().events.extend(click_at(pos));
+        h.input_mut().events.push(Event::Text("7".into()));
+        (0..5).for_each(|_| hosts_frame(&mut h));
+        burst(&mut h, "5", Key::Enter);
+        assert_eq!(value(&h, &cell), Value::Number(75.0), "{first:?}");
+        assert_eq!(value(&h, "B2"), if first.is_empty() { Value::default() } else { Value::text("a") });
+    }
+}
+
+/// The "7" comes a frame later, when the held click is being done.
+#[test]
+fn a_letter_in_the_frame_of_a_held_click_goes_to_the_clicked_cell() {
+    let (pos, cell) = a_cell_to_click();
+    let mut h = harness();
+    h.input_mut().events.push(Event::Text("a".into()));
+    h.input_mut().events.extend(click_at(pos));
+    hosts_frame(&mut h);
+    h.input_mut().events.push(Event::Text("7".into()));
+    (0..5).for_each(|_| hosts_frame(&mut h));
+    burst(&mut h, "5", Key::Enter);
+    assert_eq!((value(&h, "B2"), value(&h, &cell)), (Value::text("a"), Value::Number(75.0)));
+}
+
+/// At the lower edge Enter scrolls the cells. A click made before that is seen goes to the cell that was under it.
+#[test]
+fn a_click_after_enter_at_the_lower_edge_takes_the_cell_that_was_there() {
+    let scroll = |h: &Harness| h.state().view().scroll.y;
+    let at_the_edge = || {
+        let mut h = harness();
+        for _ in 0..200 {
+            h.input_mut().events.extend(press(Key::ArrowDown));
+            h.run_steps(3);
+            if scroll(&h) > 0.0 {
+                return h;
+            }
+        }
+        panic!("the cells never scrolled");
+    };
+    let pos = at_the_edge().state().grid.cells_rect.unwrap().min + egui::vec2(300.0, 200.0);
+    let mut plain = at_the_edge();
+    plain.input_mut().events.extend(click_at(pos));
+    (0..4).for_each(|_| hosts_frame(&mut plain));
+    for (key, release_later) in [(Key::Enter, false), (Key::Enter, true), (Key::ArrowDown, false), (Key::ArrowDown, true)] {
+        let mut h = at_the_edge();
+        let before = scroll(&h);
+        if key == Key::Enter {
+            h.input_mut().events.push(Event::Text("a".into()));
+        }
+        h.input_mut().events.extend(press(key));
+        let [moved, down, up] = click_at(pos);
+        h.input_mut().events.extend([moved, down]);
+        if release_later {
+            (0..4).for_each(|_| hosts_frame(&mut h));
+        }
+        h.input_mut().events.push(up);
+        (0..4).for_each(|_| hosts_frame(&mut h));
+        assert_eq!(active(&h), active(&plain), "{key:?}, release later: {release_later}");
+        assert_eq!(scroll(&h), before, "the clicked cell is in sight: nothing scrolls");
+    }
+    // Without a click the cells scroll as ever, also for the next key after one.
+    let mut h = plain;
+    let before = scroll(&h);
+    for _ in 0..60 {
+        h.input_mut().events.extend(press(Key::ArrowDown));
+        hosts_frame(&mut h);
+    }
+    assert!(scroll(&h) > before);
+}
