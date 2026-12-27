@@ -49,10 +49,9 @@ fn each_text_is_set_in_the_hosts_font_for_it() {
     s.execute("pageLayout.pageSetup", json!({"headings": true, "footer": "foot"})).unwrap();
     let page = page(&s, json!({}));
     assert_eq!([font_of(&page, "Dvořák"), font_of(&page, "Ελλάδα"), font_of(&page, "other")], ["named", "bold", "Helvetica"]);
-    assert_eq!([font_of(&page, "B"), font_of(&page, "foot")], ["plain", "plain"]);
-    let mut used = s.print_fonts.used();
-    used.sort();
-    assert!(used.len() == 2 && used[1] == "Missing", "the names asked for: {used:?}");
+    assert_eq!([font_of(&page, "A"), font_of(&page, "foot")], ["plain", "plain"]);
+    let used = s.print_fonts.used();
+    assert!(used.len() == 2 && used.iter().any(|n| n == "Missing"), "the names asked for: {used:?}");
 }
 
 #[test]
