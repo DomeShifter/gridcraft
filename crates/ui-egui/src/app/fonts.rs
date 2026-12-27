@@ -66,8 +66,11 @@ impl SheetApp {
         }
     }
 
-    /// Installs the text-width closure once, on the first frame.
+    /// Installs the text-width closure and the fonts of prints once, on the first frame.
     pub(super) fn ensure_text_width(&mut self, ctx: &egui::Context) {
+        if self.services.own_print_fonts && !self.session.print_fonts.is_own() {
+            self.session.print_fonts = crate::print_fonts::of_screen(ctx, self.services.draw_letter.clone());
+        }
         if self.session.text_width.is_some() {
             return;
         }

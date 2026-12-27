@@ -87,6 +87,7 @@ pub mod outline;
 pub mod panes;
 pub mod paper_view;
 pub mod pivot_pane;
+pub mod print_fonts;
 pub mod print_preview;
 pub mod printing;
 pub mod ribbon;

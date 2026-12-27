@@ -5,20 +5,25 @@
 //!   WinAnsiEncoding (CJK and other scripts) are set in a predefined, non-embedded Adobe-GB1 CID
 //!   font with the `UniGB-UTF16-H` CMap instead of being replaced by `?`. Symbol uses its own
 //!   built-in encoding ([`symbol_code`]), for Greek letters and mathematical operators.
+//! - Or the host's own fonts ([`own_font`], [`Font::Own`]): the letters used are put into the file,
+//!   so it looks the same on every computer.
 //! - Vector drawing: rectangles, lines (solid or dashed), polygons, circles (Bézier), clipping.
 //! - RGBA images as RGB image XObjects with a soft mask for alpha (run-length encoded).
 //! - A [`Page`] keeps what is drawn as a list of [`Step`]s. The file is written from that list, and
 //!   a preview replays the same list, so the two can't differ.
 //! - Coordinates are points with a **top-left origin** (y grows down); text `y` is the baseline.
 //!
-//! Streams are written uncompressed (images use the trivial RunLengthDecode filter) so the crate
-//! needs no dependencies.
+//! Streams are written as they are (images use the trivial RunLengthDecode filter), or compressed
+//! with [`PdfDoc::compress`].
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+mod embed;
 mod metrics;
+mod own;
 mod symbol;
 
+pub use own::{DrawLetter, FaceSource, FontBytes, LetterPicture, OwnFont, own_font};
 pub use symbol::{symbol_code, symbol_width};
 
 use std::fmt::Write as _;
@@ -72,6 +77,8 @@ pub enum Font {
     CourierBoldOblique,
     /// Greek letters and mathematical symbols, in the font's own encoding.
     Symbol,
+    /// A font of the host's, put into the file ([`own_font`]).
+    Own(OwnFont),
 }
 
 /// How many fonts a document can use.
@@ -119,6 +126,7 @@ impl Font {
             Font::CourierOblique => "Courier-Oblique",
             Font::CourierBoldOblique => "Courier-BoldOblique",
             Font::Symbol => "Symbol",
+            Font::Own(_) => "",
         }
     }
 
@@ -164,12 +172,16 @@ impl Font {
     pub fn can_encode(self, c: char) -> bool {
         match self {
             Font::Symbol => symbol_code(c).is_some(),
+            Font::Own(_) => true,
             _ => c == '?' || win_ansi(c) != b'?',
         }
     }
 
     /// Advance width of a character in 1/1000 em.
     pub fn char_width(self, c: char) -> u16 {
+        if let Font::Own(own) = self {
+            return own::set_line(own, c.encode_utf8(&mut [0; 4])).width.round() as u16;
+        }
         if self == Font::Symbol {
             return symbol_code(c).and_then(symbol_width).unwrap_or(500);
         }
@@ -203,6 +215,9 @@ impl Font {
 
 /// Width of `text` in points when set in `font` at `size` points.
 pub fn text_width(font: Font, size: f32, text: &str) -> f32 {
+    if let Font::Own(own) = font {
+        return own::set_line(own, text).width * size / 1000.0;
+    }
     // u64: a u32 sum overflows for ~8 million characters.
     let units: u64 = text.chars().map(|c| u64::from(font.char_width(c))).sum();
     units as f32 * size / 1000.0
@@ -425,8 +440,9 @@ pub enum Step {
 /// Splits text into the runs it is printed in: `(run, true)` is set in the fallback font for
 /// characters `font` can't show, where every character is [`FALLBACK_WIDTH`] wide.
 pub fn text_runs(font: Font, text: &str) -> Vec<(&str, bool)> {
-    // Symbol text is one run in Symbol's own encoding (the CID font has no maths symbols).
-    if font == Font::Symbol {
+    // Symbol text is one run in Symbol's own encoding (the CID font has no maths symbols), and the
+    // host's own font has every letter, as well as can be.
+    if matches!(font, Font::Symbol | Font::Own(_)) {
         return vec![(text, false)];
     }
     let mut runs = Vec::new();
@@ -667,9 +683,9 @@ impl Page {
     }
 
     /// Turns the steps so far into PDF text, after what is written already.
-    fn write_steps(&mut self) {
+    fn write_steps(&mut self, own: &mut embed::Embedded) {
         for step in std::mem::take(&mut self.steps) {
-            self.write_step(&step);
+            self.write_step(&step, own);
         }
     }
 
@@ -690,7 +706,7 @@ impl Page {
         }
     }
 
-    fn write_step(&mut self, step: &Step) {
+    fn write_step(&mut self, step: &Step, own: &mut embed::Embedded) {
         let height = self.height;
         // A rectangle as PDF wants it: from its bottom-left corner, y up.
         let re = |r: &Rect| format!("{} {} {} {} re", n(r.x), n(height - (r.y + r.height)), n(r.width), n(r.height));
@@ -729,7 +745,14 @@ impl Page {
                 self.write_circle(center.x, self.y(center.y), *radius);
                 self.content.push_str(painted(fill, stroke));
             }
-            Step::Text { origin, size, font, color, text, angle } => self.write_text(*origin, *size, *font, *color, text, *angle),
+            Step::Text { origin, size, font, color, text, angle } => {
+                self.write_text_start(*origin, *color, *angle);
+                match font {
+                    Font::Own(font) => own.write(&mut self.content, *font, *size, text),
+                    _ => self.write_text(*size, *font, text),
+                }
+                self.content.push_str("ET");
+            }
             Step::Image { rect, index } => {
                 let y = self.y(rect.y + rect.height);
                 let _ = write!(self.content, "q {} 0 0 {} {} {} cm /Im{} Do Q", n(rect.width), n(rect.height), n(rect.x), n(y), index + 1);
@@ -754,11 +777,14 @@ impl Page {
         self.content.push_str(" h");
     }
 
-    fn write_text(&mut self, origin: Point, size: f32, font: Font, color: Rgb, text: &str, angle: f32) {
+    fn write_text_start(&mut self, origin: Point, color: Rgb, angle: f32) {
         let (sn, cs) = angle.sin_cos();
         let y = self.y(origin.y);
         // Clockwise in y-down = counter-clockwise negated in PDF's y-up space.
         let _ = write!(self.content, "BT\n{}\n{} {} {} {} {} {} Tm\n", rgb_op(color, false), n(cs), n(-sn), n(sn), n(cs), n(origin.x), n(y));
+    }
+
+    fn write_text(&mut self, size: f32, font: Font, text: &str) {
         // Each `Tj` advances the text position, so the runs follow each other on the baseline.
         for (run, fallback) in text_runs(font, text) {
             let (slot, string) = if fallback { (CID_FONT, pdf_utf16_string(run)) } else { (font.index(), pdf_string_in(run, font == Font::Symbol)) };
@@ -767,7 +793,6 @@ impl Page {
             }
             let _ = write!(self.content, "/F{} {} Tf\n{} Tj\n", slot + 1, n(size), string);
         }
-        self.content.push_str("ET");
     }
 }
 
@@ -784,6 +809,9 @@ pub struct Info {
 pub struct PdfDoc {
     pages: Vec<Page>,
     pub info: Info,
+    /// Compress what the file holds (about a tenth of the size).
+    pub compress: bool,
+    own: embed::Embedded,
 }
 
 /// PackBits-style run-length encoding (PDF `RunLengthDecode`).
@@ -823,15 +851,39 @@ fn run_length(data: &[u8]) -> Vec<u8> {
     out
 }
 
+/// How hard streams are compressed: a page of cells gets about a tenth of its size at any level, and
+/// the higher ones take several times as long.
+const LEVEL: u8 = 3;
+
+/// A stream object with these entries in its dictionary.
+fn stream(dict: &str, data: &[u8], compress: bool) -> Vec<u8> {
+    let packed = compress.then(|| miniz_oxide::deflate::compress_to_vec_zlib(data, LEVEL));
+    let filter = if compress { " /Filter /FlateDecode" } else { "" };
+    let data = packed.as_deref().unwrap_or(data);
+    let mut o = format!("<< {dict}{filter} /Length {} >>\nstream\n", data.len()).into_bytes();
+    o.extend_from_slice(data);
+    o.extend_from_slice(b"\nendstream");
+    o
+}
+
+/// The stream of a picture's pixels.
+fn picture_stream(dict: &str, pixels: &[u8], compress: bool) -> Vec<u8> {
+    if compress { stream(dict, pixels, true) } else { stream(&format!("{dict} /Filter /RunLengthDecode"), &run_length(pixels), false) }
+}
+
 /// Longest Info string written, in characters; longer values are cut on a character boundary.
 const MAX_INFO_CHARS: usize = 1024;
 
 /// A PDF text string (document Info entries) for `text`: a literal `( … )` for printable ASCII,
 /// otherwise UTF-16BE with a byte-order mark as a hex string (ISO 32000-1 7.9.2.2).
 fn pdf_text_string(text: &str) -> String {
-    let text: String = text.chars().take(MAX_INFO_CHARS).collect();
+    pdf_text_string_whole(&text.chars().take(MAX_INFO_CHARS).collect::<String>())
+}
+
+/// [`pdf_text_string`] however long the text is.
+fn pdf_text_string_whole(text: &str) -> String {
     if text.chars().all(|c| matches!(c, ' '..='~')) {
-        return pdf_string(&text);
+        return pdf_string(text);
     }
     let mut s = String::with_capacity(text.len() * 4 + 6);
     s.push_str("<FEFF");
@@ -851,7 +903,7 @@ impl PdfDoc {
     pub fn add_page(&mut self, width_pt: f32, height_pt: f32) -> &mut Page {
         // The page before is complete: its steps become PDF text, which is smaller.
         if let Some(page) = self.pages.last_mut() {
-            page.write_steps();
+            page.write_steps(&mut self.own);
         }
         self.pages.push(Page::new(width_pt, height_pt));
         let i = self.pages.len() - 1;
@@ -876,8 +928,9 @@ impl PdfDoc {
             while page.depth > 0 {
                 page.restore();
             }
-            page.write_steps();
+            page.write_steps(&mut self.own);
         }
+        own::forget_lines();
         // Object numbering: 1 catalog, 2 page tree, 3 info, then fonts, then per page.
         let mut used = [false; FONT_SLOTS];
         for p in &self.pages {
@@ -932,6 +985,7 @@ impl PdfDoc {
                 objects.push((*id, format!("<< /Type /Font /Subtype /Type1 /BaseFont /{name}{enc} >>").into_bytes()));
             }
         }
+        font_dict.push_str(&std::mem::take(&mut self.own).objects(&mut next, &mut objects));
         for page in &mut self.pages {
             let mut xobjects = String::new();
             for (k, img) in page.images.iter().enumerate() {
@@ -941,43 +995,27 @@ impl PdfDoc {
                     Some(a) => {
                         let id = next;
                         next += 1;
-                        let data = run_length(a);
-                        let mut o = format!(
-                            "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /RunLengthDecode /Length {} >>\nstream\n",
-                            img.width,
-                            img.height,
-                            data.len()
-                        )
-                        .into_bytes();
-                        o.extend_from_slice(&data);
-                        o.extend_from_slice(b"\nendstream");
-                        objects.push((id, o));
+                        let dict = format!(
+                            "/Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceGray /BitsPerComponent 8",
+                            img.width, img.height
+                        );
+                        objects.push((id, picture_stream(&dict, a, self.compress)));
                         format!(" /SMask {id} 0 R")
                     }
                     None => String::new(),
                 };
-                let data = run_length(&img.rgb);
-                let mut o = format!(
-                    "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB /BitsPerComponent 8{} /Filter /RunLengthDecode /Length {} >>\nstream\n",
-                    img.width,
-                    img.height,
-                    smask,
-                    data.len()
-                )
-                .into_bytes();
-                o.extend_from_slice(&data);
-                o.extend_from_slice(b"\nendstream");
-                objects.push((img_id, o));
+                let dict = format!(
+                    "/Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB /BitsPerComponent 8{smask}",
+                    img.width, img.height
+                );
+                objects.push((img_id, picture_stream(&dict, &img.rgb, self.compress)));
                 let _ = write!(xobjects, "/Im{} {} 0 R ", k + 1, img_id);
             }
             let content_id = next;
             let page_id = next + 1;
             next += 2;
             let body = std::mem::take(&mut page.content);
-            let mut o = format!("<< /Length {} >>\nstream\n", body.len()).into_bytes();
-            o.extend_from_slice(body.as_bytes());
-            o.extend_from_slice(b"endstream");
-            objects.push((content_id, o));
+            objects.push((content_id, stream("", body.as_bytes(), self.compress)));
             let xo = if xobjects.is_empty() { String::new() } else { format!(" /XObject << {xobjects}>>") };
             let mut link_refs = String::new();
             for link in std::mem::take(&mut page.links) {
@@ -1057,5 +1095,7 @@ impl PdfDoc {
     }
 }
 
+#[cfg(test)]
+mod own_tests;
 #[cfg(test)]
 mod tests;

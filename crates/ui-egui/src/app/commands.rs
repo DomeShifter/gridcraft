@@ -108,6 +108,9 @@ impl SheetApp {
             }
             return self.print_now(params);
         }
+        if id == "file.exportPdf" && self.holds_pdf(id, &params) {
+            return;
+        }
         // Menu-style Export as PDF with no file named: ask where to save, like Save As does.
         // Programmatic callers use `run` and keep getting the PDF bytes back.
         if id == "file.exportPdf" && self.services.pick_save.is_some() && params.get("path").and_then(Json::as_str).is_none_or(str::is_empty) {

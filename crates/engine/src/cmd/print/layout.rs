@@ -1,7 +1,7 @@
 use super::header_footer::HF_FIXED_SIDE_MARGIN;
 use super::{
-    Anchor, CellRef, Json, MAX_COLS, MAX_PAGES, MAX_ROWS, Orientation, PX_TO_PT, PageOrder, PrintSettings, RangeRef, Result, SetupChanges, Sheet,
-    Visibility, Workbook, bad, split_sheet, str_param,
+    Anchor, CellRef, Json, MAX_COLS, MAX_PAGES, MAX_ROWS, Orientation, PX_TO_PT, PageOrder, PrintFonts, PrintSettings, RangeRef, Result,
+    SetupChanges, Sheet, Visibility, Workbook, bad, split_sheet, str_param,
 };
 
 /// Cells in a page block above which only stored cells are visited (not every grid position).
@@ -73,6 +73,8 @@ pub struct SheetLayout {
     /// The sheet's own row / column breaks apply: not in a direction fitted to a number of pages.
     pub own_row_breaks: bool,
     pub own_col_breaks: bool,
+    /// What its text is set in.
+    pub fonts: PrintFonts,
 }
 
 impl SheetLayout {
@@ -120,6 +122,7 @@ pub struct PrintOptions {
     pub defaults: PrintDefaults,
     /// Settings that differ from the sheets' own for this print.
     pub changes: SetupChanges,
+    pub fonts: PrintFonts,
 }
 
 impl PrintOptions {
@@ -141,7 +144,14 @@ impl PrintOptions {
                 Some(spans.ok_or_else(|| bad(cmd, format!("`pages` must be page numbers like \"1-3, 5\", not {v}")))?)
             }
         };
-        Ok(PrintOptions { all_sheets, range, pages, defaults: PrintDefaults::default(), changes: SetupChanges::from_params(p, cmd)? })
+        Ok(PrintOptions {
+            all_sheets,
+            range,
+            pages,
+            defaults: PrintDefaults::default(),
+            changes: SetupChanges::from_params(p, cmd)?,
+            fonts: PrintFonts::default(),
+        })
     }
 
     /// The settings `sh` prints with: its own, the defaults where it has none, then the choices
@@ -299,6 +309,7 @@ pub fn layout_sheet(wb: &Workbook, si: usize, opts: &PrintOptions, range_overrid
         heading_h,
         own_row_breaks: fit.is_none_or(|(_, tall)| tall == 0),
         own_col_breaks: fit.is_none_or(|(wide, _)| wide == 0),
+        fonts: opts.fonts.clone(),
     };
     let paginate = |lay: &mut SheetLayout| {
         (lay.row_bands, lay.col_bands) = split_bands(sh, lay, MAX_PAGES);

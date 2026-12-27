@@ -190,7 +190,8 @@ fn hostile_inputs_never_panic() -> Result<(), Box<dyn Error>> {
 }
 
 fn page_content(d: &mut PdfDoc) -> &str {
-    d.pages[0].write_steps();
+    let mut own = std::mem::take(&mut d.own);
+    d.pages[0].write_steps(&mut own);
     &d.pages[0].content
 }
 

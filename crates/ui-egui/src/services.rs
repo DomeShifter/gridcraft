@@ -4,6 +4,7 @@ type PickSave = Box<dyn Fn(&str) -> Option<String>>;
 type OpenUrl = Box<dyn Fn(&str)>;
 type CopyHtml = Box<dyn FnMut(&str, &str) -> Result<(), String>>;
 type Download = Box<dyn Fn(&str, &[u8])>;
+type HoldPdf = Box<dyn Fn(&super::SheetApp, &str, &serde_json::Value) -> bool>;
 type PrintPdf = Box<dyn Fn(&[u8])>;
 
 /// Host services the platform shell provides (file pickers, opening URLs).
@@ -49,6 +50,14 @@ pub struct Services {
     /// Web: hand PDF bytes to the browser's print flow directly (no download,
     /// no intermediate file) — opens the system print dialog on that PDF.
     pub print: Option<PrintPdf>,
+    /// Prints and PDFs bring along the fonts of the screen ([`crate::print_fonts`]). Off: they are
+    /// set in the standard fonts of a PDF reader.
+    pub own_print_fonts: bool,
+    /// Draws a letter none of the fonts has for a print, as the screen shows it.
+    pub draw_letter: Option<gridcraft_engine::cmd::print::pdf::DrawLetter>,
+    /// Asked before `file.print` or `file.exportPdf` (id, params) is run for a person. `true`: not
+    /// now (a font is still coming); the host runs it later with `SheetApp::run_held_pdf`.
+    pub hold_pdf: Option<HoldPdf>,
 }
 
 /// Shared queue of files read asynchronously (browser file picker, drag and drop).

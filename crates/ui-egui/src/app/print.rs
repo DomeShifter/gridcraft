@@ -2,7 +2,8 @@ use super::{Json, SheetApp, json, now_ms, printing};
 
 impl SheetApp {
     /// Web: `file.exportPdf` without a path returns the PDF as base64; hand it to the browser as a download.
-    pub(super) fn deliver_pdf(&self, result: &Json) {
+    pub(super) fn deliver_pdf(&mut self, result: &Json) {
+        self.say_if_cut(result, "A PDF can have 2,000 pages at most, so the pages after those were left out.");
         if result.get("path").is_some() {
             return;
         }
@@ -12,6 +13,26 @@ impl SheetApp {
             let title = self.session.active().map(|d| d.display_title()).unwrap_or_else(|| "Book1".into());
             dl(&format!("{}.pdf", gridcraft_engine::io::title_stem(&title)), &b);
         }
+    }
+
+    /// Pages past the limit are missing from this PDF or print: the person has to know.
+    fn say_if_cut(&mut self, result: &Json, words: &'static str) {
+        if result.get("cut").and_then(Json::as_bool) == Some(true) {
+            self.alert(self.ui.language.tr(words).to_owned());
+        }
+    }
+
+    /// The host runs it later.
+    pub(super) fn holds_pdf(&self, id: &str, params: &Json) -> bool {
+        self.services.hold_pdf.as_ref().is_some_and(|hold| hold(self, id, params))
+    }
+
+    /// Runs a `file.print` or `file.exportPdf` that [`Services::hold_pdf`](crate::Services::hold_pdf)
+    /// put off.
+    pub fn run_held_pdf(&mut self, id: &str, params: Json) {
+        let hold = self.services.hold_pdf.take();
+        self.run_or_alert(id, params);
+        self.services.hold_pdf = hold;
     }
 
     /// Asks for a `.pdf` path with the save picker, then re-runs `file.exportPdf` with it. Other
@@ -41,6 +62,9 @@ impl SheetApp {
     /// browser. Rendering errors use the usual alert; asynchronous spooler errors stay visible
     /// on the Print page. The engine command still returns PDF bytes without submitting.
     pub fn print_now(&mut self, params: Json) {
+        if self.holds_pdf("file.print", &params) {
+            return;
+        }
         if let Err(error) = self.submit_print(params) {
             self.alert(error);
         }
@@ -62,6 +86,7 @@ impl SheetApp {
         } else {
             return Err("Printing is unavailable here; export a PDF instead.".into());
         }
+        self.say_if_cut(&pdf, "A print can have 2,000 pages at most, so the pages after those were left out.");
         Ok(json!({"printing": true, "bytes": len, "pending": self.services.print_native.is_some()}))
     }
 

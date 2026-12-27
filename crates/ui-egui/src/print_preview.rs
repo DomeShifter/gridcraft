@@ -142,9 +142,24 @@ struct Line {
 }
 
 impl Line {
+    /// In the screen's own font, whose pairs of letters the PDF sets as the screen does.
+    fn paint_whole(&self, p: &Painter, text: &str, own: pdf::OwnFont) {
+        let family = FontFamily::Name(own.name().into());
+        let known = p.fonts(|f| f.definitions().families.contains_key(&family));
+        let family = if known { family } else { FontFamily::Proportional };
+        let galley = p.layout_no_wrap(text.to_string(), FontId::new(self.size, family), self.color);
+        let base = galley.rows.first().and_then(|r| Some(r.pos.y + r.glyphs.first()?.pos.y)).unwrap_or(0.0);
+        // Laid out, the line is a little wider or narrower than on paper: letters stand on whole pixels.
+        let at = self.start + egui::emath::Rot2::from_angle(self.angle) * vec2(0.0, -base);
+        p.add(TextShape::new(at, galley, self.color).with_angle(self.angle));
+    }
+
     /// Letter by letter, each where the PDF has it: a PDF viewer sets no pairs of letters closer
     /// together, as laying out the whole line here would.
     fn paint(&self, p: &Painter, text: &str, widths: &mut HashMap<(Font, char), f32>) {
+        if let Font::Own(own) = self.font {
+            return self.paint_whole(p, text, own);
+        }
         let family = family(self.font);
         let along = egui::emath::Rot2::from_angle(self.angle);
         let mut x = 0.0;
@@ -185,7 +200,7 @@ fn family(font: Font) -> FontFamily {
         Font::CourierBold => (FAMILIES[2], true, false),
         Font::CourierOblique => (FAMILIES[2], false, true),
         Font::CourierBoldOblique => (FAMILIES[2], true, true),
-        Font::Symbol => return FontFamily::Proportional,
+        Font::Symbol | Font::Own(_) => return FontFamily::Proportional,
     };
     let role = fonts::role_key(name, bold, italic);
     if fonts::is_bound(&role) { FontFamily::Name(role.into()) } else { FontFamily::Proportional }

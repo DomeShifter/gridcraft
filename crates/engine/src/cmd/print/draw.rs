@@ -2,7 +2,7 @@ use super::layout::{DENSE_BLOCK, SheetLayout};
 use super::objects::draw_cell_picture;
 use super::text::{TextPlacement, draw_text};
 use super::{
-    BorderLine, BorderStyle, Borders, CellRef, Color, Font, Page, PatternType, Point, RangeRef, Rgb, Sheet, Style, StyleId, Underline, Value,
+    BorderLine, BorderStyle, Borders, CellRef, Color, Page, PatternType, Point, PrintFonts, RangeRef, Rgb, Sheet, Style, StyleId, Underline, Value,
     Workbook, split_sheet,
 };
 
@@ -75,11 +75,11 @@ fn cell_look(wb: &Workbook, si: usize, sh: &Sheet, c: CellRef, cf: &mut Option<c
 }
 
 /// PDF measurement for chart layout.
-pub(super) struct PdfMeasure;
+pub(super) struct PdfMeasure<'a>(pub(super) &'a PrintFonts);
 
-impl gridcraft_chart::Measure for PdfMeasure {
+impl gridcraft_chart::Measure for PdfMeasure<'_> {
     fn text_width(&self, text: &str, size: f32, bold: bool) -> f32 {
-        gridcraft_pdf::text_width(if bold { Font::HelveticaBold } else { Font::Helvetica }, size, text)
+        gridcraft_pdf::text_width(self.0.plain(bold, false), size, text)
     }
 }
 
@@ -101,7 +101,7 @@ impl Xf {
 }
 
 /// Draws chart primitives onto a page.
-pub(super) fn draw_prims(pg: &mut Page, prims: &[gridcraft_chart::Prim], xf: Xf) {
+pub(super) fn draw_prims(pg: &mut Page, prims: &[gridcraft_chart::Prim], xf: Xf, fonts: &PrintFonts) {
     use gridcraft_chart::{HAlign as H, Prim, VAlign as V};
     let k = xf.k;
     for p in prims {
@@ -139,7 +139,7 @@ pub(super) fn draw_prims(pg: &mut Page, prims: &[gridcraft_chart::Prim], xf: Xf)
                 pg.circle(px, py, r * k, fill.map(blend), stroke.map(|(c, w)| (blend(c), (w * k).max(0.1))));
             }
             Prim::Text { x, y, text, size, color, bold, align, valign, rotation } => {
-                let font = if *bold { Font::HelveticaBold } else { Font::Helvetica };
+                let font = fonts.plain(*bold, false);
                 let size = size * k;
                 let w = gridcraft_pdf::text_width(font, size, text);
                 let dx = match align {
@@ -172,6 +172,7 @@ pub(super) struct Block<'a> {
     pub(super) ys: Vec<f32>,
     pub(super) k: f32,
     pub(super) scale: f32,
+    pub(super) fonts: PrintFonts,
 }
 
 impl Block<'_> {
@@ -305,6 +306,11 @@ impl<'a> Covered<'a> {
 }
 
 /// Draws the cells of a block: fills, gridlines, data bars, borders and text.
+/// Each place once, of edges in order.
+fn places(edges: &[f32]) -> impl Iterator<Item = &f32> {
+    edges.iter().enumerate().filter(|(i, at)| i.checked_sub(1).and_then(|before| edges.get(before)) != Some(*at)).map(|(_, at)| at)
+}
+
 pub(super) fn draw_block(pg: &mut Page, b: &Block, gridlines: bool, cf: &mut Option<crate::cf::CfCache>) {
     let (bx, by) = (b.xs.first().copied().unwrap_or(0.0), b.ys.first().copied().unwrap_or(0.0));
     let (bw, bh) = (b.xs.last().copied().unwrap_or(bx) - bx, b.ys.last().copied().unwrap_or(by) - by);
@@ -332,10 +338,12 @@ pub(super) fn draw_block(pg: &mut Page, b: &Block, gridlines: bool, cf: &mut Opt
     if gridlines {
         let grey = [0xB0, 0xB0, 0xB0];
         let lw = (0.35 * b.scale).clamp(0.1, 0.5);
-        for x in &b.xs {
+        // One line where rows or columns without a height or width share a place: a million hidden
+        // rows would fill the page's room for drawing, and its words would be left out.
+        for x in places(&b.xs) {
             pg.stroke_line(*x, by, *x, by + bh, lw, grey);
         }
-        for y in &b.ys {
+        for y in places(&b.ys) {
             pg.stroke_line(bx, *y, bx + bw, *y, lw, grey);
         }
     }
@@ -523,6 +531,7 @@ pub(super) fn draw_headings(pg: &mut Page, b: &Block, col_heads: bool, row_heads
     let line = [0xA0, 0xA0, 0xA0];
     let fsize = 9.0 * b.scale.max(0.1);
     let lw = (0.35 * b.scale).clamp(0.1, 0.5);
+    let font = b.fonts.plain(false, false);
     if col_heads {
         let y = at.1;
         for col in b.cols.0..=b.cols.1 {
@@ -533,8 +542,8 @@ pub(super) fn draw_headings(pg: &mut Page, b: &Block, col_heads: bool, row_heads
             pg.fill_rect(x0, y, x1 - x0, size.1, fill);
             pg.rect_stroke(x0, y, x1 - x0, size.1, lw, line);
             let t = gridcraft_core::col_to_letters(col);
-            let tw = gridcraft_pdf::text_width(Font::Helvetica, fsize, &t);
-            pg.text(x0 + (x1 - x0 - tw) / 2.0, y + size.1 / 2.0 + fsize * 0.35, fsize, Font::Helvetica, [0x40, 0x40, 0x40], &t);
+            let tw = gridcraft_pdf::text_width(font, fsize, &t);
+            pg.text(x0 + (x1 - x0 - tw) / 2.0, y + size.1 / 2.0 + fsize * 0.35, fsize, font, [0x40, 0x40, 0x40], &t);
         }
     }
     if row_heads {
@@ -547,8 +556,8 @@ pub(super) fn draw_headings(pg: &mut Page, b: &Block, col_heads: bool, row_heads
             pg.fill_rect(x, y0, size.0, y1 - y0, fill);
             pg.rect_stroke(x, y0, size.0, y1 - y0, lw, line);
             let t = (row + 1).to_string();
-            let tw = gridcraft_pdf::text_width(Font::Helvetica, fsize, &t);
-            pg.text(x + (size.0 - tw) / 2.0, y0 + (y1 - y0) / 2.0 + fsize * 0.35, fsize, Font::Helvetica, [0x40, 0x40, 0x40], &t);
+            let tw = gridcraft_pdf::text_width(font, fsize, &t);
+            pg.text(x + (size.0 - tw) / 2.0, y0 + (y1 - y0) / 2.0 + fsize * 0.35, fsize, font, [0x40, 0x40, 0x40], &t);
         }
     }
 }
@@ -579,7 +588,7 @@ pub(super) fn make_block<'a>(
         acc += sh.row_height(r) * k;
         ys.push(acc);
     }
-    Block { wb, si, sh, rows, cols, xs, ys, k, scale: lay.scale }
+    Block { wb, si, sh, rows, cols, xs, ys, k, scale: lay.scale, fonts: lay.fonts.clone() }
 }
 
 #[cfg(test)]

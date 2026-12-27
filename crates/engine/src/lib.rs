@@ -563,6 +563,8 @@ pub struct Session {
     /// How a sheet prints when its file doesn't say (paper, fit). The host sets it; every print,
     /// preview and PDF starts from it, and nothing is written into the file.
     pub print_defaults: cmd::print::PrintDefaults,
+    /// The fonts of the host's screen, for prints and PDFs that look like it.
+    pub print_fonts: cmd::print::PrintFonts,
     /// Journal position where Automate › Record Actions started.
     pub recording: Option<usize>,
     /// The recording buffer while a recorder runs ([`Session::start_recording`]): top-level

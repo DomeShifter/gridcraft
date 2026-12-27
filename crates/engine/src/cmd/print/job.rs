@@ -27,6 +27,8 @@ pub struct PrintJob {
     pages: Vec<JobPage>,
     all_pages: usize,
     cut: bool,
+    wants_past_limit: bool,
+    own_fonts: bool,
     file: String,
     path: String,
     date: String,
@@ -42,6 +44,7 @@ impl PrintJob {
     pub fn from_params(s: &Session, p: &Json, cmd: &str) -> Result<PrintJob> {
         let mut opts = PrintOptions::from_params(p, cmd)?;
         opts.defaults = s.print_defaults.clone();
+        opts.fonts = s.print_fonts.fresh();
         let d = s.doc()?;
         let job = PrintJob::new(&d.wb, &opts, &d.display_title(), d.path.as_deref().unwrap_or_default());
         if job.pages.is_empty() {
@@ -74,6 +77,8 @@ impl PrintJob {
             pages,
             all_pages,
             cut,
+            wants_past_limit: opts.pages.as_ref().is_none_or(|chosen| chosen.iter().any(|(_, last)| *last > all_pages)),
+            own_fonts: opts.fonts.is_own(),
             file: file.to_string(),
             path: path.to_string(),
             date,
@@ -96,6 +101,12 @@ impl PrintJob {
     /// The print has more pages than [`MAX_PAGES`]; the rest is left out.
     pub fn is_cut(&self) -> bool {
         self.cut
+    }
+
+    /// This print has not all it was asked for: pages past the limit are missing, and either
+    /// everything was asked for or some of the chosen pages are among them.
+    pub(super) fn leaves_out(&self) -> bool {
+        self.cut && self.wants_past_limit
     }
 
     /// Width and height in points of page `i` (0-based, among the pages printed).
@@ -137,6 +148,7 @@ impl PrintJob {
     /// The print as a PDF, with its number of pages.
     pub fn pdf(&mut self, wb: &Workbook) -> (Vec<u8>, usize) {
         let mut doc = PdfDoc::new();
+        doc.compress = self.own_fonts;
         doc.info.title = if wb.props.title.is_empty() { self.file.clone() } else { wb.props.title.clone() };
         doc.info.author = wb.props.author.clone();
         let mut links = Links::default();

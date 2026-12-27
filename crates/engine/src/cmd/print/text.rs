@@ -1,5 +1,5 @@
 use super::draw::{Block, Look, rgb_of};
-use super::{CellRef, Color, Font, HAlign, MAX_COLS, Page, Point, RangeRef, Sheet, Style, StyleTable, Underline, VAlign, Value};
+use super::{CellRef, Color, Font, HAlign, MAX_COLS, Page, Point, RangeRef, Sheet, StyleTable, Underline, VAlign, Value};
 
 const PAD_PX: f32 = 2.0;
 
@@ -7,8 +7,9 @@ const PAD_PX: f32 = 2.0;
 /// fits) instead of as ####. The page's letters are Helvetica, Times or Courier, whatever the
 /// sheet's font: a column that shows a number on screen must not lose it on paper because those
 /// are a bit wider. Calibri is 9 to 10 % narrower than Helvetica.
-fn number_room(font_name: &str) -> f32 {
-    let narrow = ["calibri", "carlito"].iter().any(|n| font_name.trim().eq_ignore_ascii_case(n));
+fn number_room(font: Font, font_name: &str) -> f32 {
+    // The sheet's own font: only rounding is left.
+    let narrow = !matches!(font, Font::Own(_)) && ["calibri", "carlito"].iter().any(|n| font_name.trim().eq_ignore_ascii_case(n));
     if narrow { 1.0 / 0.9 } else { 1.0 / 0.97 }
 }
 
@@ -21,7 +22,13 @@ const MAX_WRAP_LINES: usize = 2000;
 /// character is measured once: re-measuring the line for every word, or the rest of an
 /// over-long word for every piece cut from it, made a long paragraph or word quadratic.
 pub(super) fn wrap_lines(text: &str, font: Font, size: f32, width: f32) -> Vec<String> {
-    let units_of = |s: &str| -> u64 { s.chars().map(|c| u64::from(font.char_width(c))).sum() };
+    let units_of = |s: &str| -> u64 {
+        match font {
+            // A word as it is set, with its pairs of letters closer together.
+            Font::Own(_) => gridcraft_pdf::text_width(font, 1000.0, s).round() as u64,
+            _ => s.chars().map(|c| u64::from(font.char_width(c))).sum(),
+        }
+    };
     let fits = |units: u64| units as f32 * size / 1000.0 <= width;
     let space = units_of(" ");
     let mut out = Vec::new();
@@ -69,10 +76,6 @@ pub(super) fn wrap_lines(text: &str, font: Font, size: f32, width: f32) -> Vec<S
         out.push(line);
     }
     out
-}
-
-fn font_for(style: &Style) -> Font {
-    Font::styled(Font::family_for(&style.font.name), style.font.bold, style.font.italic)
 }
 
 fn text_align(align: HAlign, value: &Value) -> HAlign {
@@ -162,7 +165,7 @@ pub(super) fn draw_text(pg: &mut Page, b: &Block, placement: TextPlacement<'_>) 
     }
     let st = &l.style;
     let mut size = st.font.size.clamp(1.0, 409.0) * b.scale;
-    let font = font_for(st);
+    let font = b.fonts.named(&st.font.name, st.font.bold, st.font.italic);
     let pad = PAD_PX * b.k;
     let indent = st.align.indent as f32 * 9.0 * b.k;
     let avail = (w - 2.0 * pad - indent).max(0.0);
@@ -173,7 +176,7 @@ pub(super) fn draw_text(pg: &mut Page, b: &Block, placement: TextPlacement<'_>) 
         color = rgb_of(st.font.color, wb).unwrap_or(color);
     }
     let is_num = matches!(v, Value::Number(_));
-    let number_avail = avail * number_room(&st.font.name);
+    let number_avail = avail * number_room(font, &st.font.name);
     let wrap = st.align.wrap;
     let mut text = if sh.show_formulas {
         crate::display::cell_text(wb, sh, c)
