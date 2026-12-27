@@ -305,12 +305,12 @@ impl<'a> Covered<'a> {
     }
 }
 
-/// Draws the cells of a block: fills, gridlines, data bars, borders and text.
 /// Each place once, of edges in order.
 fn places(edges: &[f32]) -> impl Iterator<Item = &f32> {
     edges.iter().enumerate().filter(|(i, at)| i.checked_sub(1).and_then(|before| edges.get(before)) != Some(*at)).map(|(_, at)| at)
 }
 
+/// Draws the cells of a block: fills, gridlines, data bars, borders and text.
 pub(super) fn draw_block(pg: &mut Page, b: &Block, gridlines: bool, cf: &mut Option<crate::cf::CfCache>) {
     let (bx, by) = (b.xs.first().copied().unwrap_or(0.0), b.ys.first().copied().unwrap_or(0.0));
     let (bw, bh) = (b.xs.last().copied().unwrap_or(bx) - bx, b.ys.last().copied().unwrap_or(by) - by);
