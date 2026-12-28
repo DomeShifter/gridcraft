@@ -299,7 +299,9 @@ fn paper(s: &mut Session, p: &Json) -> Result<Json> {
     let paper = str_param(p, "paper").unwrap_or("Letter").to_string();
     edit(s, |cx| {
         let si = cx.sheet_index();
-        cx.sheet_mut(si)?.print.paper = paper.clone();
+        let pr = &mut cx.sheet_mut(si)?.print;
+        pr.paper = paper.clone();
+        pr.paper_given = true;
         Ok(Json::Null)
     })
 }
@@ -374,6 +376,7 @@ fn scale_fit(s: &mut Session, p: &Json) -> Result<Json> {
         let pr = &mut cx.sheet_mut(si)?.print;
         if let Some(sc) = f64_param(p, "scale") {
             pr.scale = sc.clamp(10.0, 400.0) as u16;
+            pr.scale_given = true;
             pr.fit_to = None;
         }
         if p.get("width").is_some() || p.get("height").is_some() {

@@ -47,14 +47,16 @@ impl SheetApp {
     /// fonts. These are the families [`fonts`] binds an installed file for. Every workbook's, as
     /// each may be showing in a window of its own.
     pub fn used_fonts(&self) -> Vec<String> {
-        let mut names: Vec<String> = Vec::new();
-        for d in self.session.documents() {
-            names.extend(d.wb.styles.iter().map(|(_, s)| s.font.name.clone()));
-            names.push(d.wb.theme.major_font.clone());
-            names.push(d.wb.theme.minor_font.clone());
-            // Text boxes and shapes name their own typefaces.
-            names.extend(d.wb.sheets.iter().flat_map(|sh| sh.shapes.iter().filter_map(|s| s.format.font.clone())));
-        }
+        self.session.documents().iter().flat_map(|d| Self::fonts_of(&d.wb)).collect()
+    }
+
+    /// The font names one workbook uses, open or not (a host may keep a copy of one, to print it).
+    pub fn fonts_of(wb: &Workbook) -> Vec<String> {
+        let mut names: Vec<String> = wb.styles.iter().map(|(_, s)| s.font.name.clone()).collect();
+        names.push(wb.theme.major_font.clone());
+        names.push(wb.theme.minor_font.clone());
+        // Text boxes and shapes name their own typefaces.
+        names.extend(wb.sheets.iter().flat_map(|sh| sh.shapes.iter().filter_map(|s| s.format.font.clone())));
         names
     }
 
