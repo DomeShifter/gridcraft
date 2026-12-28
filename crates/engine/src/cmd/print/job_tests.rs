@@ -72,6 +72,22 @@ fn settings_that_equal_the_usual_ones_are_kept_when_somebody_chose_them() {
     assert_eq!(first(&s)["paper"], "Letter", "and so was Letter");
 }
 
+/// The Page Layout tab's own two commands, as `pageLayout.pageSetup` above.
+#[test]
+fn a_paper_and_a_scale_chosen_on_the_page_layout_tab_count_as_chosen() {
+    let mut s = session();
+    s.print_defaults = PrintDefaults { paper: Some("A4".into()), fit_width: true };
+    s.execute("range.setValues", json!({"range": "T1", "values": [["far right"]]})).unwrap();
+    let first = |s: &Session| PrintJob::from_params(s, &json!({}), "file.print").unwrap().page_info(&s.doc().unwrap().wb, 0).unwrap();
+    s.execute("pageLayout.scaleToFit", json!({"scale": 100})).unwrap();
+    assert_eq!(first(&s)["scale"], 100.0, "actual size");
+    s.execute("pageLayout.size", json!({"paper": "Letter"})).unwrap();
+    assert_eq!(first(&s)["paper"], "Letter");
+    let bytes = crate::io::save_bytes(&s.doc().unwrap().wb, "Plan.xlsx").unwrap();
+    let back = crate::io::open_bytes("Plan.xlsx", &bytes).unwrap().0;
+    assert_eq!(back.active().unwrap().print, s.doc().unwrap().wb.active().unwrap().print, "and the file keeps both");
+}
+
 #[test]
 fn a_command_says_what_it_returns() {
     let mut s = session();
