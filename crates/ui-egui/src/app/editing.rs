@@ -145,6 +145,12 @@ impl SheetApp {
         let Some(mut ed) = self.editor.take() else { return true };
         self.session.mode = gridcraft_engine::Mode::Ready;
         if !self.follow_draft_sheet(&mut ed) {
+            // A host parked it (`sheet_uid` 0: its cell may have moved): nothing is entered, but
+            // Enter and Tab go on to the next cell, so that what is typed next doesn't end up in
+            // this one. A draft whose sheet is gone has no next cell.
+            if ed.sheet_uid == 0 && (dr != 0 || dc != 0) && self.show_sheet(ed.sheet) {
+                self.move_after_enter(dr, dc);
+            }
             return true;
         }
         let text = match &ed.completion {
@@ -281,6 +287,12 @@ impl SheetApp {
                 false
             }
         }
+    }
+
+    /// Back to sheet `i`, which point mode can have left; whether it is in view now.
+    fn show_sheet(&mut self, i: usize) -> bool {
+        let shown = self.session.active().is_some_and(|d| d.wb.active_sheet() == i);
+        shown || self.session.run("sheet.activate", json!({"sheet": i})).is_ok()
     }
 
     /// Commits the edit with an arrow key. The arrow is an ordinary move, so it ends a run of Tabs

@@ -1150,6 +1150,47 @@ fn a_draft_whose_sheet_is_deleted_is_dropped_with_a_message() {
     }
 }
 
+/// A draft its host parked (`sheet_uid` 0: its cell may have moved) is entered nowhere, but Enter and
+/// Tab still go on, so that the next entry doesn't end up in this cell; on its own sheet, also when
+/// point mode shows another one. Without a next cell (its sheet deleted) the selection stays.
+#[test]
+fn a_parked_draft_is_dropped_and_its_key_still_moves_on() {
+    let place = |app: &SheetApp| app.session.active().map(|d| (d.wb.active_sheet(), d.selection.active.to_string())).unwrap();
+    for (dr, dc, to) in [(1, 0, "B3"), (-1, 0, "B1"), (0, 1, "C2"), (0, -1, "A2"), (0, 0, "B2")] {
+        for pointing in [false, true] {
+            let mut app = test_app();
+            let ctx = egui::Context::default();
+            execute(&mut app, &ctx, "home.insertSheet", json!({"name": "Other", "before": 1}));
+            execute(&mut app, &ctx, "sheet.activate", json!({"sheet": 0}));
+            execute(&mut app, &ctx, "selection.set", json!({"range": "B2"}));
+            call(&mut app, &ctx, "ui.edit.begin", json!({"text": "42"}));
+            app.editor.as_mut().unwrap().sheet_uid = 0;
+            if pointing {
+                app.session.run("sheet.activate", json!({"sheet": 1})).unwrap();
+            }
+            assert!(app.commit_edit(dr, dc, false, false), "{to}: handled");
+            assert!(app.editor.is_none(), "{to}");
+            assert_eq!(app.dropped_draft.take().map(|ed| ed.text).as_deref(), Some("42"), "{to}: the host gets what was typed");
+            // Entering without a move changes nothing in what is shown.
+            if !pointing || (dr, dc) != (0, 0) {
+                assert_eq!(place(&app), (0, to.to_string()), "pointing {pointing}");
+            }
+            for sheet in ["Sheet1", "Other"] {
+                let d = app.session.active().unwrap();
+                let sh = d.wb.sheet(d.wb.sheet_index(sheet).unwrap()).unwrap();
+                assert!(!sh.cells.iter().any(|(_, c)| c.has_content()), "{to}: nothing entered on {sheet}");
+            }
+        }
+    }
+    let mut app = test_app();
+    let ctx = egui::Context::default();
+    execute(&mut app, &ctx, "selection.set", json!({"range": "B2"}));
+    call(&mut app, &ctx, "ui.edit.begin", json!({"text": "42"}));
+    app.editor.as_mut().unwrap().sheet_uid = u64::MAX;
+    assert!(app.commit_edit(1, 0, false, false));
+    assert_eq!(place(&app), (0, "B2".to_string()), "its sheet is gone: no next cell");
+}
+
 #[test]
 fn an_open_draft_follows_its_sheet_when_a_sheet_is_inserted_before_it() {
     for python in [false, true] {
