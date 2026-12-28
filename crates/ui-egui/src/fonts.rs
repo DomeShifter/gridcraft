@@ -524,6 +524,12 @@ mod tests {
         assert_eq!(has(&fonts), [true, false]);
         bind_faces(&mut fonts, "Told", &[face(false), face(true)]);
         assert_eq!(has(&fonts), [true, true]);
+        // A font set binds every spelling a workbook has to the face as it was added.
+        let chain = fonts.families[&egui::FontFamily::Name(role_key("Told", false, false).into())].clone();
+        fonts.families.insert(egui::FontFamily::Name(role_key("TOLD", false, false).into()), chain);
+        set_bound(bound_families().into_iter().chain([role_key("TOLD", false, false)]));
+        assert!(has_web_face(&fonts, "TOLD", false, false), "written in capitals it is the same font");
+        assert!(!has_web_face(&fonts, "TOLD", true, false), "and its bold is still not bound");
         set_bound(before);
     }
 

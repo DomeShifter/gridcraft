@@ -59,3 +59,23 @@ fn defaults_reach_only_sheets_that_say_nothing() {
     s.execute("pageLayout.pageSetup", json!({"paper": "Legal"})).unwrap();
     assert_eq!(first(&s, json!({}))["paper"], "Legal");
 }
+
+#[test]
+fn settings_that_equal_the_usual_ones_are_kept_when_somebody_chose_them() {
+    let mut s = session();
+    s.print_defaults = PrintDefaults { paper: Some("A4".into()), fit_width: true };
+    s.execute("range.setValues", json!({"range": "T1", "values": [["far right"]]})).unwrap();
+    let first = |s: &Session| PrintJob::from_params(s, &json!({}), "file.print").unwrap().page_info(&s.doc().unwrap().wb, 0).unwrap();
+    s.execute("pageLayout.pageSetup", json!({"scale": 100})).unwrap();
+    assert_eq!(first(&s)["scale"], 100.0, "actual size was chosen for this sheet");
+    s.execute("pageLayout.pageSetup", json!({"paper": "Letter"})).unwrap();
+    assert_eq!(first(&s)["paper"], "Letter", "and so was Letter");
+}
+
+#[test]
+fn a_command_says_what_it_returns() {
+    let mut s = session();
+    let said = s.execute("file.printPreview", json!({})).unwrap();
+    let about = specs().into_iter().find(|c| c.id == "file.printPreview").unwrap().params;
+    assert_eq!(about.contains("lettersLeftOut"), said.get("lettersLeftOut").is_some(), "{about}");
+}
