@@ -247,7 +247,11 @@ fn a_held_click_keeps_its_place_in_input_given_twice() {
     h.step();
     let mut next = egui::RawInput::default();
     h.state_mut().raw_input_hook(&ctx, &mut next);
-    assert_eq!(next.events, [click(true), click(false), Event::ModifiersChanged(Modifiers::NONE), Event::Text("b".into())]);
+    assert_eq!(next.events, [click(true), click(false), Event::ModifiersChanged(Modifiers::NONE)]);
+    h.step();
+    let mut last = egui::RawInput::default();
+    h.state_mut().raw_input_hook(&ctx, &mut last);
+    assert_eq!(last.events, [Event::Text("b".into())], "a letter after the click waits for the click");
 }
 
 fn click_at(pos: egui::Pos2) -> [Event; 3] {
