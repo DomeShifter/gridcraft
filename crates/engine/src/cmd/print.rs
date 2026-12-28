@@ -76,7 +76,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Print Preview",
             ["File"],
             None,
-            "{page? (1-based, among the pages printed), sheets?: active|all, range?, fitToPage?, …the choices of file.print} → {pages, allPages (before `pages` chose some), cut: bool (more pages than one print can have were left out), lettersLeftOut: how many different letters (Chinese, rare signs) it had no room for, pageList: [{page, sheet, range, rows, columns, scale, paper, orientation, pageOrder, width, height}]} in print order",
+            "{page? (1-based, among the pages printed), sheets?: active|all, range?, fitToPage?, …the choices of file.print} → {pages, allPages (before `pages` chose some), cut: bool (more pages than one print can have were left out), pageList: [{page, sheet, range, rows, columns, scale, paper, orientation, pageOrder, width, height}]} in print order",
             has_doc,
             print_preview
         ),

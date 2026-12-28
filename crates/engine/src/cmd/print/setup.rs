@@ -161,6 +161,7 @@ impl SetupChanges {
         }
         if let Some(pp) = &self.paper {
             pr.paper = pp.clone();
+            pr.paper_given = true;
         }
         for (i, m) in self.margins.iter().enumerate() {
             if let (Some(v), Some(slot)) = (m, pr.margins.get_mut(i)) {
@@ -169,6 +170,7 @@ impl SetupChanges {
         }
         if let Some(sc) = self.scale {
             pr.scale = sc;
+            pr.scale_given = true;
             pr.fit_to = None;
         }
         if self.fit_width.is_some() || self.fit_height.is_some() {

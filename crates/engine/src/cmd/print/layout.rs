@@ -105,8 +105,7 @@ impl SheetLayout {
 /// How a sheet starts out when its file doesn't say; the host sets it ([`crate::Session`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PrintDefaults {
-    /// Paper for sheets without one. A file on Letter looks the same as one that says nothing
-    /// (the readers and writers leave Letter out), so it gets this paper too.
+    /// Paper for sheets whose file names none.
     pub paper: Option<String>,
     /// Sheets with no print settings at all are fitted to the width of the page.
     pub fit_width: bool,
@@ -156,12 +155,12 @@ impl PrintOptions {
 
     /// The settings `sh` prints with: its own, the defaults where it has none, then the choices
     /// made for this print.
-    pub(super) fn settings(&self, sh: &Sheet) -> PrintSettings {
+    pub fn settings(&self, sh: &Sheet) -> PrintSettings {
         let mut st = sh.print.clone();
         if self.defaults.fit_width && st == PrintSettings::default() {
             st.fit_to = Some((1, 0));
         }
-        if let Some(paper) = self.defaults.paper.as_ref().filter(|_| known_paper(&st.paper) == known_paper("Letter")) {
+        if let Some(paper) = self.defaults.paper.as_ref().filter(|_| !st.paper_given && known_paper(&st.paper) == known_paper("Letter")) {
             st.paper.clone_from(paper);
         }
         self.changes.apply(&mut st);

@@ -72,11 +72,13 @@ fn web_path(family: &str, bold: bool, italic: bool) -> String {
 }
 
 /// Whether cells of `family` are drawn, with these `fonts`, in the very face [`add_web_face`] added
-/// for this weight and slant, not in another one of the family.
+/// for this weight and slant, not in another one of the family. Capitals in the name don't matter,
+/// as they don't when a face is picked.
 pub fn has_web_face(fonts: &egui::FontDefinitions, family: &str, bold: bool, italic: bool) -> bool {
     let key = format!("fnt-src:{}:0", web_path(family, bold, italic));
     let role = role_key(family, bold, italic);
-    is_bound(&role) && fonts.families.get(&egui::FontFamily::Name(role.into())).is_some_and(|chain| chain.contains(&key))
+    is_bound(&role)
+        && fonts.families.get(&egui::FontFamily::Name(role.into())).is_some_and(|chain| chain.iter().any(|k| k.eq_ignore_ascii_case(&key)))
 }
 
 static KEPT: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());

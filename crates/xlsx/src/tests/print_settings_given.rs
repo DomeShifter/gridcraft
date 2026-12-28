@@ -19,7 +19,8 @@ fn saved(wb: &Workbook) -> Workbook {
 }
 
 /// What Excel and this crate write for a sheet nobody set anything for.
-const UNTOUCHED: &str = r#"<sheetData/><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/><pageSetup orientation="portrait"/>"#;
+const UNTOUCHED: &str =
+    r#"<sheetData/><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/><pageSetup orientation="portrait"/>"#;
 
 #[test]
 fn a_file_that_says_nothing_stays_silent_through_a_save() {

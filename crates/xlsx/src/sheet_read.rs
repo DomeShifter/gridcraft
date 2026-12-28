@@ -252,6 +252,8 @@ pub fn read_sheet(cx: &mut Ctx<'_>, part: &str, name: &str) -> Result<(Sheet, cr
                     sheet.summary_right = o.flag("summaryRight", true);
                 }
                 fit_to_page = e.child("pageSetUpPr").is_some_and(|p| p.flag("fitToPage", false));
+                // One page wide and tall, unless `pageSetup` below says otherwise.
+                sheet.print.fit_to = fit_to_page.then_some((1, 1));
             }
             "sheetViews" => read_views(e, &mut sheet),
             "sheetFormatPr" => read_sheet_format(e, &mut sheet),
@@ -298,9 +300,11 @@ pub fn read_sheet(cx: &mut Ctx<'_>, part: &str, name: &str) -> Result<(Sheet, cr
                 sheet.print.page_order = e.attr("pageOrder").and_then(PageOrder::parse).unwrap_or_default();
                 if let Some(p) = e.attr_u32("paperSize").and_then(paper_name) {
                     sheet.print.paper = p.to_string();
+                    sheet.print.paper_given = true;
                 }
                 if let Some(s) = e.attr_u32("scale") {
                     sheet.print.scale = s.clamp(10, 400) as u16;
+                    sheet.print.scale_given = true;
                 }
                 if fit_to_page || root.child("sheetPr").and_then(|p| p.child("pageSetUpPr")).is_some_and(|p| p.flag("fitToPage", false)) {
                     let w = e.attr_u32("fitToWidth").unwrap_or(1).min(32767) as u16;

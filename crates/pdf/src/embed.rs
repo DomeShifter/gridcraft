@@ -20,8 +20,9 @@ struct UsedFace {
     face: &'static Face,
     /// By code, from 1 (0 is the empty box without text).
     codes: Vec<Code>,
-    /// The codes of a glyph: nearly always one.
-    of: HashMap<u16, Vec<u16>>,
+    /// The codes of a glyph, by their text: nearly always one, but the empty box of a font stands
+    /// for every letter it doesn't have.
+    of: HashMap<u16, HashMap<String, u16>>,
 }
 
 /// The letters a document uses.
@@ -35,15 +36,13 @@ impl UsedFace {
     /// The code for a glyph that stands for `text`, and its width.
     fn code(&mut self, glyph: u16, text: &str) -> (u16, f32) {
         let of = self.of.entry(glyph).or_default();
-        for code in of.iter() {
-            if let Some(c) = self.codes.get(usize::from(*code) - 1).filter(|c| c.text == text) {
-                return (*code, c.width);
-            }
-        }
         let width = self.face.advance(glyph) * 1000.0 / self.face.upem;
+        if let Some(code) = of.get(text) {
+            return (*code, width);
+        }
         // 65,535 letters in one face of one document: the rest are empty boxes.
         let Ok(code) = u16::try_from(self.codes.len() + 1) else { return (0, width) };
-        of.push(code);
+        of.insert(text.to_string(), code);
         self.codes.push(Code { glyph, text: text.to_string(), width });
         (code, width)
     }
