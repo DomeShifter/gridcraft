@@ -14,10 +14,11 @@ impl SheetApp {
     /// button, a tab or a cell acts on its click before the open cell's box reads the keys: the
     /// letters were lost, or began an edit in the cell clicked on (StarSheets card 674). So with a
     /// cell open, or the cells having the keyboard, the press and all that came after it wait for
-    /// the next frame.
+    /// the next frame. So do keys after the release: the frame of a click reads none.
     fn hold_click(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         use egui::Event;
         let pass = ctx.cumulative_pass_nr();
+        let replayed = self.held_click.is_some();
         if let Some(held) = self.held_click.take_if(|h| h.viewport == raw.viewport_id) {
             // eframe gives the same input again when no pass took it: the keys still stand first.
             let at = if held.pass == pass { held.after.min(raw.events.len()) } else { 0 };
@@ -25,15 +26,28 @@ impl SheetApp {
         }
         // Keys the last pass left for this one stand before all of these.
         let ahead = !self.typed_ahead.1.is_empty() && self.typed_ahead.0 + 1 == pass;
-        if self.held_click.is_some() || !(ahead || self.editor.is_some() || self.grid.has_keys) {
+        if self.held_click.is_some() || !(ahead || replayed || self.editor.is_some() || self.grid.has_keys) {
             return;
         }
         let is_key = |e: &Event| matches!(e, Event::Text(_) | Event::Paste(_) | Event::Ime(_) | Event::Key { pressed: true, .. });
-        let from = if ahead { 0 } else { raw.events.iter().position(is_key).unwrap_or(raw.events.len()) };
-        let Some(press) = raw.events[from..].iter().position(|e| matches!(e, Event::PointerButton { pressed: true, .. })) else { return };
-        let after = from + press;
+        let (mut keys, mut released) = (ahead, false);
+        let Some(after) = raw.events.iter().position(|e| match e {
+            Event::PointerButton { pressed: true, .. } => keys,
+            Event::PointerButton { pressed: false, .. } => {
+                released = true;
+                false
+            }
+            e => {
+                let key = is_key(e);
+                keys |= key;
+                key && released
+            }
+        }) else {
+            return;
+        };
         let events = raw.events.split_off(after);
         self.held_click = Some(HeldClick { viewport: raw.viewport_id, pass, after, events });
+        self.grid.scroll_waits = true;
         ctx.request_repaint();
     }
 

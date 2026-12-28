@@ -160,7 +160,12 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
     view.scroll.y = view.scroll.y.min(max_y);
     let mut geo = make_geo(app, view.scroll);
     // Keep the active cell (or the moving end of an extension) visible after keyboard moves.
-    ActiveCellVisibility { app, wb: &wb, si, sh, selection: &sel, paper, make_geo: &make_geo }.update(&mut view, &mut geo);
+    if app.grid.scroll_waits && (app.held_click.is_some() || ui.input(|i| i.pointer.any_down() || i.pointer.any_released())) {
+        ui.ctx().request_repaint();
+    } else {
+        app.grid.scroll_waits = false;
+        ActiveCellVisibility { app, wb: &wb, si, sh, selection: &sel, paper, make_geo: &make_geo }.update(&mut view, &mut geo);
+    }
     // Snap scrolling to whole rows/columns at rest like Excel? Keep smooth (better on trackpads).
     if let Some(v) = app.view_mut() {
         *v = view;

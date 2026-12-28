@@ -249,6 +249,8 @@ pub struct GridState {
     pub drag: Drag,
     /// Whether the cells had the keyboard when they were last drawn.
     pub(crate) has_keys: bool,
+    /// A held click ([`SheetApp::hold_click`](crate::SheetApp)) was made on the cells as they stood: `ensure_visible` waits for its release.
+    pub(crate) scroll_waits: bool,
     pub ensure_visible: bool,
     /// With `ensure_visible`: scroll to the moving end of the selection instead of the active cell
     /// (Shift/Ctrl+Shift+arrows keep the active cell on the anchor while the far corner moves).
