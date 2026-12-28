@@ -494,11 +494,11 @@ fn write_sheet_printing<'a>(s: &mut String, sheet: &'a Sheet, rels: &mut Rels, o
         write!(s, "<pageMargins left=\"{}\" right=\"{}\" top=\"{}\" bottom=\"{}\" header=\"{}\" footer=\"{}\"/>", m(0), m(1), m(2), m(3), m(4), m(5));
     s.push_str("<pageSetup");
     if let Some(id) = paper_id(&p.paper)
-        && id != 1
+        && (id != 1 || p.paper_given)
     {
         let _ = write!(s, " paperSize=\"{id}\"");
     }
-    if p.scale != 100 && (10..=400).contains(&p.scale) {
+    if (p.scale != 100 || p.scale_given) && (10..=400).contains(&p.scale) {
         let _ = write!(s, " scale=\"{}\"", p.scale);
     }
     if let Some((w, h)) = p.fit_to {

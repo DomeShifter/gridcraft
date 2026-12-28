@@ -53,6 +53,14 @@ pub struct PrintSettings {
     /// sheet is more than one page wide and tall.
     #[serde(default)]
     pub page_order: PageOrder,
+    /// Somebody chose the paper, or its file names it, also when it is the usual one. A sheet with
+    /// every setting at its default says nothing about printing, so a host may choose how it starts;
+    /// one with this or `scale_given` does.
+    #[serde(default)]
+    pub paper_given: bool,
+    /// The same for the scale: actual size (100%) was chosen.
+    #[serde(default)]
+    pub scale_given: bool,
 }
 
 fn yes() -> bool {
@@ -187,6 +195,8 @@ impl Default for PrintSettings {
             hf_scale_with_doc: true,
             hf_align_with_margins: true,
             page_order: PageOrder::DownThenOver,
+            paper_given: false,
+            scale_given: false,
         }
     }
 }

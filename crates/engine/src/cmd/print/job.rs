@@ -40,12 +40,21 @@ pub struct PrintJob {
     pics: PicCache,
 }
 
+impl Session {
+    /// The choices of a print command, with this session's start for sheets that say nothing and
+    /// its fonts: for a [`PrintJob::new`] on a copy of a workbook.
+    pub fn print_options(&self, p: &Json, cmd: &str) -> Result<PrintOptions> {
+        let mut opts = PrintOptions::from_params(p, cmd)?;
+        opts.defaults = self.print_defaults.clone();
+        opts.fonts = self.print_fonts.fresh();
+        Ok(opts)
+    }
+}
+
 impl PrintJob {
     /// The active workbook's print with a print command's parameters.
     pub fn from_params(s: &Session, p: &Json, cmd: &str) -> Result<PrintJob> {
-        let mut opts = PrintOptions::from_params(p, cmd)?;
-        opts.defaults = s.print_defaults.clone();
-        opts.fonts = s.print_fonts.fresh();
+        let opts = s.print_options(p, cmd)?;
         let d = s.doc()?;
         let job = PrintJob::new(&d.wb, &opts, &d.display_title(), d.path.as_deref().unwrap_or_default());
         if job.pages.is_empty() {
@@ -107,12 +116,12 @@ impl PrintJob {
 
     /// This print has not all it was asked for: pages past the limit are missing, and either
     /// everything was asked for or some of the chosen pages are among them.
-    pub(super) fn leaves_out(&self) -> bool {
+    pub fn leaves_out(&self) -> bool {
         self.cut && self.wants_past_limit
     }
 
     /// How many different letters the PDF made last has an empty box for: it had no room for more.
-    pub(super) fn letters_left_out(&self) -> usize {
+    pub fn letters_left_out(&self) -> usize {
         self.letters_left_out
     }
 
