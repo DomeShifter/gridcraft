@@ -29,6 +29,9 @@ pub struct EditState {
     /// Syntax of this edit, captured when it starts (prevents a language switch reinterpreting it).
     pub locale: gridcraft_engine::formula::FormulaLocale,
     pub cell: CellRef,
+    /// For a draft its host parked: the row, the column of its cell was taken out, and `cell` is in the
+    /// one that took its place. That one is the next already: Enter, or Tab, stays in it.
+    pub taken_out: (bool, bool),
     pub text: String,
     /// Started by typing (Enter mode: arrows commit) rather than F2 (Edit mode: arrows move the caret).
     pub enter_mode: bool,
@@ -88,6 +91,7 @@ impl EditState {
             sheet_order: 0,
             locale: Default::default(),
             cell,
+            taken_out: (false, false),
             text,
             enter_mode,
             from_formula_bar,

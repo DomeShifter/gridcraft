@@ -420,8 +420,9 @@ pub struct SheetApp {
     /// holding other text. Once the cut has been pasted, Paste leaves this text alone.
     cut_text: Option<String>,
     /// A run of Tabs: (doc uid, sheet, column it started in, cell the last Tab landed on).
-    /// Enter on that cell goes to the next row in the starting column, as in Excel (#911).
-    tab_run: Option<(u64, usize, u32, CellRef)>,
+    /// Enter on that cell goes to the next row in the starting column, as in Excel (#911). A host
+    /// that moves the selection along with rows or columns somebody else moved, moves this too.
+    pub tab_run: Option<(u64, usize, u32, CellRef)>,
     /// Automate › Macros: relative recording, recent macros, a macro's question.
     pub macros: macro_ui::MacroUi,
     pub started: f64,

@@ -1191,6 +1191,34 @@ fn a_parked_draft_is_dropped_and_its_key_still_moves_on() {
     assert_eq!(place(&app), (0, "B2".to_string()), "its sheet is gone: no next cell");
 }
 
+/// The row or column of a parked draft was taken out: the selection is in the one that took its place,
+/// which is where Enter or Tab would go. A run of Tabs goes back to its first column as always.
+#[test]
+fn a_parked_draft_whose_line_was_taken_out_is_in_the_next_one_already() {
+    for (gone, (dr, dc), run, sel, to) in [
+        ((true, false), (1, 0), false, "B2", "B2"),
+        ((true, false), (-1, 0), false, "B2", "B1"),
+        ((true, false), (0, 1), false, "B2", "C2"),
+        ((false, true), (0, 1), false, "B2", "B2"),
+        ((false, true), (1, 0), false, "B2", "B3"),
+        ((true, false), (1, 0), true, "B2", "A2"),
+        ((false, false), (1, 0), true, "B2", "A3"),
+        ((true, false), (1, 0), false, "B2:C4", "B2"),
+        ((false, false), (1, 0), false, "B2:C4", "B3"),
+    ] {
+        let mut app = test_app();
+        let ctx = egui::Context::default();
+        execute(&mut app, &ctx, "selection.set", json!({"range": sel}));
+        call(&mut app, &ctx, "ui.edit.begin", json!({"text": "42"}));
+        let ed = app.editor.as_mut().unwrap();
+        (ed.sheet_uid, ed.taken_out) = (0, gone);
+        let here = app.session.active().map(|d| (d.uid, d.selection.active)).unwrap();
+        app.tab_run = run.then_some((here.0, 0, 0, here.1));
+        assert!(app.commit_edit(dr, dc, false, false));
+        assert_eq!(app.session.active().unwrap().selection.active.to_string(), to, "{gone:?} {dr} {dc} run {run} {sel}");
+    }
+}
+
 #[test]
 fn an_open_draft_follows_its_sheet_when_a_sheet_is_inserted_before_it() {
     for python in [false, true] {

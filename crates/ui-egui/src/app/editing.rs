@@ -149,7 +149,8 @@ impl SheetApp {
             // Enter and Tab go on to the next cell, so that what is typed next doesn't end up in
             // this one. A draft whose sheet is gone has no next cell.
             if ed.sheet_uid == 0 && (dr != 0 || dc != 0) && self.show_sheet(ed.sheet) {
-                self.move_after_enter(dr, dc);
+                let (row, col) = ed.taken_out;
+                self.move_on(dr, dc, (row && dr > 0) || (col && dc > 0));
             }
             return true;
         }
@@ -432,6 +433,11 @@ impl SheetApp {
 
     /// Enter/Tab move inside a multi-cell selection, otherwise to the next cell.
     pub fn move_after_enter(&mut self, dr: i64, dc: i64) {
+        self.move_on(dr, dc, false);
+    }
+
+    /// `there`: the selection is in the next row or column already ([`EditState::taken_out`]).
+    fn move_on(&mut self, dr: i64, dc: i64, there: bool) {
         let multi = self.session.active().is_some_and(|d| !d.selection.is_single_cell());
         // Any other move (arrows, clicks, another sheet) leaves the selection off the cell the
         // last Tab landed on, which ends the run.
@@ -439,12 +445,16 @@ impl SheetApp {
         let run = self.tab_run.take().filter(|&(uid, sheet, _, at)| here == Some((uid, sheet, at)));
         if multi {
             let fwd = dr > 0 || dc > 0;
-            let _ = self.session.run("selection.next", json!({"forward": fwd, "byRow": dc != 0}));
+            if !there {
+                let _ = self.session.run("selection.next", json!({"forward": fwd, "byRow": dc != 0}));
+            }
         } else if let (Some((_, _, col, at)), 1, 0) = (run, dr, dc) {
             let back = i64::from(col) - i64::from(at.col);
-            let _ = self.session.run("selection.move", json!({"dr": 1, "dc": back}));
+            let _ = self.session.run("selection.move", json!({"dr": i64::from(!there), "dc": back}));
         } else {
-            let _ = self.session.run("selection.move", json!({"dr": dr, "dc": dc}));
+            if !there {
+                let _ = self.session.run("selection.move", json!({"dr": dr, "dc": dc}));
+            }
             if dr == 0 && dc != 0 {
                 let start = run.map(|r| r.2);
                 self.tab_run = self.session.active().and_then(|d| {
