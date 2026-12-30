@@ -1,29 +1,63 @@
 use super::geo::Geo;
 use super::menus::is_checkbox;
-use super::{CellRef, Drag, Sheet, SheetApp, json};
+use super::{CellRef, Drag, Sheet, SheetApp, TextGoes, json, pos2, vec2};
 
-/// Grid keyboard handling when no text field has focus.
-pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Response, geo: &Geo, sh: &Sheet) {
-    // Focus left on an editor that no longer exists goes back to the grid.
-    let stale = [egui::Id::unique("gridcraft.cell_editor"), egui::Id::unique("gridcraft.formula_bar"), crate::text_box::editor_id()];
-    let editing = app.editor.is_some() || app.text_box_editor.is_some();
-    if !editing && ctx.memory(|m| m.focused()).is_some_and(|f| stale.contains(&f)) {
-        resp.request_focus();
-    }
-    let other_focus = ctx.memory(|m| m.focused()).is_some_and(|f| f != resp.id && (editing || !stale.contains(&f)));
-    // An open filter menu owns the keyboard even when a click inside it left focus on nothing (#1516).
-    // So do the fill menu (its Esc closes it, not the copy) and the right-drag that opens it (an
-    // arrow key would move the selection the menu fills from), and a macro's question.
-    if editing
-        || app.dialog.is_some()
-        || other_focus
+/// The boxes the grid's own text is typed in.
+fn own_boxes() -> [egui::Id; 3] {
+    [egui::Id::unique("gridcraft.cell_editor"), egui::Id::unique("gridcraft.formula_bar"), crate::text_box::editor_id()]
+}
+
+/// Whether something in front of the cells owns the keyboard, whatever has the focus.
+/// An open filter menu owns it even when a click inside it left focus on nothing (#1516).
+/// So do the fill menu (its Esc closes it, not the copy) and the right-drag that opens it (an
+/// arrow key would move the selection the menu fills from), and a macro's question.
+fn covered(app: &SheetApp) -> bool {
+    app.dialog.is_some()
         || app.message.is_some()
         || app.grid.filter_menu.is_some()
         || app.grid.fill_menu.is_some()
         || app.grid.list_picker.is_some()
         || matches!(app.grid.drag, Drag::Fill { menu: true, .. })
         || app.macros.question.is_some()
-    {
+}
+
+/// After the grid and its editor: notes where text typed now goes, and with
+/// [`cells_take_text`](crate::UiState::cells_take_text) tells egui that the active cell takes it.
+/// A text box that drew itself has told so already, and one drawn later takes it over. The offer
+/// stands in the frame a cell opens or closes in too: a browser's input that loses the keyboard
+/// for one frame loses the accent being made in it.
+pub(super) fn offer_text(app: &mut SheetApp, ctx: &egui::Context, grid: egui::Id, geo: &Geo, sh: &Sheet) {
+    let elsewhere = covered(app)
+        || app.text_box_editor.is_some()
+        || app.grid.hf_edit.is_some()
+        || ctx.memory(|m| m.focused()).is_some_and(|f| f != grid && !own_boxes().contains(&f));
+    app.grid.text_goes = match app.editor {
+        _ if elsewhere => TextGoes::Elsewhere,
+        Some(_) => TextGoes::OpenCell,
+        None => TextGoes::Cells,
+    };
+    if elsewhere || !app.ui.cells_take_text {
+        return;
+    }
+    let Some(at) = app.session.active().map(|d| d.selection.active) else { return };
+    let cell = geo.screen_cell_rect(sh, at);
+    let x = if geo.rtl { cell.right() - 3.0 } else { cell.left() + 3.0 };
+    let caret = egui::Rect::from_min_size(pos2(x, cell.top()), vec2(0.0, cell.height()));
+    ctx.output_mut(|o| {
+        o.ime.get_or_insert_with(|| egui::output::IMEOutput::new(grid, 1, egui::IMEPurpose::Normal, cell, caret));
+    });
+}
+
+/// Grid keyboard handling when no text field has focus.
+pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Response, geo: &Geo, sh: &Sheet) {
+    // Focus left on an editor that no longer exists goes back to the grid.
+    let stale = own_boxes();
+    let editing = app.editor.is_some() || app.text_box_editor.is_some();
+    if !editing && ctx.memory(|m| m.focused()).is_some_and(|f| stale.contains(&f)) {
+        resp.request_focus();
+    }
+    let other_focus = ctx.memory(|m| m.focused()).is_some_and(|f| f != resp.id && (editing || !stale.contains(&f)));
+    if editing || other_focus || covered(app) {
         return;
     }
     if ctx.memory(|m| m.focused()).is_none() {
@@ -38,6 +72,9 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
     // Whether the last key was a shortcut that also types its character: Shift+Space sends
     // Text(" "), Alt+= sends Text("=") on Windows and Linux. That text must not start an edit over
     // what the shortcut did; a letter of the key pressed after it does (StarSheets card 674).
+    // `GridState::shortcut_types` is the same for text that comes in a later frame, as it does from
+    // a browser's text input; from its canvas the character comes before the key.
+    let later = app.ui.cells_take_text;
     let mut shortcuts_text = false;
     let mut events = events.into_iter();
     while let Some(ev) = events.next() {
@@ -55,7 +92,8 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
             // PRIMARY middle-click paste belongs to egui's TextEdit; the grid has no caret to
             // insert text at, so a middle click on a cell is deliberately not a paste.
             egui::Event::MiddleClickPaste { .. } => {}
-            egui::Event::Text(_) if shortcuts_text => {}
+            egui::Event::Text(_) if shortcuts_text => app.grid.shortcut_types = None,
+            egui::Event::Text(text) if app.grid.shortcut_types.take().is_some_and(|k| k != egui::Key::Space || text == " ") => {}
             egui::Event::Text(text) if text.chars().all(|c| !c.is_control()) && !text.is_empty() => {
                 // Keys typed faster than frames arrive together (card 132: up to 9 letters per
                 // cell were lost). The letters after the first go straight into the new edit's
@@ -122,9 +160,12 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
             }
             egui::Event::Key { key, physical_key, pressed: true, modifiers: m, .. } => {
                 use egui::Key;
-                shortcuts_text = !is_action_key(key) && !m.alt && (m.ctrl || m.command || (m.shift && key == Key::Space));
+                let ticks = key == Key::Space && !m.command && !m.shift && is_checkbox(sh, app);
+                shortcuts_text = ticks || !is_action_key(key) && !m.alt && (m.ctrl || m.command || (m.shift && key == Key::Space));
+                app.grid.shortcut_types = (later && (ticks || m.shift && key == Key::Space)).then_some(key);
                 if crate::keymap::dispatch(app, ctx, key, physical_key, m, geo, sh) {
                     shortcuts_text = !is_action_key(key);
+                    app.grid.shortcut_types = (later && shortcuts_text && (m.alt || key == Key::Space)).then_some(key);
                     if keys_go_elsewhere(app) {
                         return;
                     }
@@ -223,7 +264,7 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
                         app.session.clipboard = None;
                         app.session.format_painter = None;
                     }
-                    Key::Space if !cmd && !shift && is_checkbox(sh, app) => app.run_or_alert("cell.toggleCheckbox", json!({})),
+                    Key::Space if ticks => app.run_or_alert("cell.toggleCheckbox", json!({})),
                     Key::F8 if m.alt => {
                         app.open_dialog("macros", json!({}));
                     }
@@ -245,6 +286,8 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
                     return;
                 }
             }
+            // Its character, if it types one, came before the release.
+            egui::Event::Key { key, pressed: false, .. } if app.grid.shortcut_types == Some(key) => app.grid.shortcut_types = None,
             _ => {}
         }
     }
@@ -309,7 +352,12 @@ fn is_typing(ev: &egui::Event) -> bool {
 
 fn grid_events(app: &mut SheetApp, ctx: &egui::Context, sh: &Sheet) -> Vec<egui::Event> {
     let events = ctx.input(|i| i.events.clone());
-    events.into_iter().filter(|ev| !form_control_event(app, sh, ev)).collect()
+    // An accent begun in a cell that closed meanwhile is the next cell's first letter.
+    let as_text = |ev| match ev {
+        egui::Event::Ime(egui::ImeEvent::Commit(text)) => egui::Event::Text(text),
+        ev => ev,
+    };
+    events.into_iter().map(as_text).filter(|ev| !form_control_event(app, sh, ev)).collect()
 }
 
 /// Whether the focused form control takes `ev`: arrows, Page Up and Down, Home, End, Space and

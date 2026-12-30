@@ -99,6 +99,18 @@ pub fn zoom_glide_step(from: u16, to: u16, t: f32) -> u16 {
     }
 }
 
+/// Who gets the text typed now: see [`GridState::text_goes`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextGoes {
+    /// A dialog, a menu or another box.
+    #[default]
+    Elsewhere,
+    /// The active cell, which it opens.
+    Cells,
+    /// The cell being typed in, in place or in the formula bar.
+    OpenCell,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Drag {
     #[default]
@@ -249,6 +261,11 @@ pub struct GridState {
     pub drag: Drag,
     /// Whether the cells had the keyboard when they were last drawn.
     pub(crate) has_keys: bool,
+    /// Where text typed now would go, as of the last time the grid was drawn (a host reads it).
+    pub text_goes: TextGoes,
+    /// The key held down was a shortcut whose character the browser may still send, a frame later
+    /// (Shift+Space, Space on a checkbox): that one character opens no cell.
+    pub(crate) shortcut_types: Option<egui::Key>,
     /// A held click ([`SheetApp::hold_click`](crate::SheetApp)) was made on the cells as they stood: `ensure_visible` waits for its release.
     pub(crate) scroll_waits: bool,
     pub ensure_visible: bool,

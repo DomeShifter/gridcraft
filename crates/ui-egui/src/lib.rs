@@ -176,6 +176,12 @@ pub struct UiState {
     /// Set by a host; not persisted.
     #[serde(skip)]
     pub sheets_keys: bool,
+    /// The cells take text as a text box does: egui is told so (`PlatformOutput::ime`), and a
+    /// browser then keeps its hidden text input for them. Without it an accent made with two keys,
+    /// or Japanese, never reaches a cell that is not open yet. Off on touch screens, where it
+    /// would bring up the keyboard. Set by a host; not persisted.
+    #[serde(skip)]
+    pub cells_take_text: bool,
     /// A pasted picture goes inside the active cell (fitted to it) instead of floating over the
     /// cells. Set by a host; not persisted.
     #[serde(skip)]
@@ -247,6 +253,7 @@ impl Default for UiState {
             status_bar: true,
             animations: true,
             sheets_keys: false,
+            cells_take_text: false,
             paste_pictures_in_cell: false,
             menu_look: None,
             autocomplete: true,
