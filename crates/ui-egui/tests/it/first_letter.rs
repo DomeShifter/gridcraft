@@ -171,6 +171,25 @@ fn an_accent_right_after_shift_space_is_kept() {
     assert_eq!(open_text(&h), Some("ê"));
 }
 
+/// The key of a shortcut let go while a message or a dialog covered the cells: the accent typed
+/// after it has no key of its own, and still counts.
+#[test]
+fn a_shortcut_let_go_under_a_message_takes_no_later_accent() {
+    let strike = Modifiers { alt: true, shift: true, ..Modifiers::NONE };
+    let mut h = harness();
+    frame(&mut h, [key(Key::Num5, true, strike)]);
+    frame(&mut h, [text("%")]);
+    assert_eq!(open_text(&h), None, "control: the shortcut's own character opens nothing");
+    frame(&mut h, [key(Key::Num5, true, strike)]);
+    h.state_mut().message = Some(("GridCraft".into(), "No.".into()));
+    h.run_steps(1);
+    frame(&mut h, [key(Key::Num5, false, strike)]);
+    h.state_mut().message = None;
+    h.run_steps(2);
+    frame(&mut h, [text("ê")]);
+    assert_eq!(open_text(&h), Some("ê"));
+}
+
 /// The accent begun while the cell above was still open is finished after its Enter.
 #[test]
 fn an_accent_finished_after_enter_begins_the_next_cell() {
