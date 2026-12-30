@@ -57,7 +57,12 @@ pub(super) fn keyboard(app: &mut SheetApp, ctx: &egui::Context, resp: &egui::Res
         resp.request_focus();
     }
     let other_focus = ctx.memory(|m| m.focused()).is_some_and(|f| f != resp.id && (editing || !stale.contains(&f)));
-    if editing || other_focus || covered(app) {
+    let covered = covered(app);
+    if covered {
+        // The key's release goes unseen under it, so the mark would take a later accent.
+        app.grid.shortcut_types = None;
+    }
+    if editing || other_focus || covered {
         return;
     }
     if ctx.memory(|m| m.focused()).is_none() {
